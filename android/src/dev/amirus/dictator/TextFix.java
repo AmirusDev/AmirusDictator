@@ -27,6 +27,14 @@ final class TextFix {
     };
     private static final Pattern[] COMMAND_RE = new Pattern[COMMANDS.length];
 
+    // Auto punctuation. A phrase is a question if it holds a Bengali question word or starts with an English one.
+    private static final Pattern QUESTION_BN = Pattern.compile(nfc(EDGE_L
+            + "(?:কি|কী|কেন|কেমন|কোথায়|কোথা|কখন|কবে|কীভাবে|কিভাবে|কিসের|কীসের|কে|কারা|কার|কাকে|কোন|কোনটা|কত|কতটা|কতক্ষণ|কতদিন|কয়টা|কয়জন|নাকি)" + EDGE_R));
+    private static final Pattern QUESTION_EN = Pattern.compile(
+            "^(?:what|why|how|when|where|who|whom|whose|which|is|are|am|was|were|do|does|did|can|could|would|will|should|shall|have|has|may|might)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMA_BEFORE = Pattern.compile(nfc("(?<=[^\\s,।.?!;:])[ \\t]+(কিন্তু|তবে|কারণ|but)(?=\\s)"), FLAGS);
+
     static {
         for (int i = 0; i < COMMANDS.length; i++) {
             StringBuilder alts = new StringBuilder();
@@ -63,8 +71,12 @@ final class TextFix {
         if ("bn".equals(digits) && bn) t = mapDigits(t, true);
         else if ("en".equals(digits)) t = mapDigits(t, false);
 
-        if (p.getBoolean("autoEnd", false) && !t.isEmpty() && " \t\n.?!।,;:".indexOf(t.charAt(t.length() - 1)) < 0) {
-            t += bn ? "।" : ".";
+        if (p.getBoolean("autoPunct", true)) {
+            t = COMMA_BEFORE.matcher(t).replaceAll(", $1");
+            if (!t.isEmpty() && " \t\n.?!।,;:".indexOf(t.charAt(t.length() - 1)) < 0) {
+                boolean question = (bn ? QUESTION_BN : QUESTION_EN).matcher(nfc(raw).trim()).find();
+                t += question ? "?" : bn && p.getBoolean("dari", true) ? "।" : ".";
+            }
         }
         if (autocorrect && p.getBoolean("capitalize", true)) {
             String ctx = before.replaceAll("[ \\t]+$", "");

@@ -221,7 +221,7 @@ body.mini>header,body.mini>main,body.mini>footer,body.mini>#toast{display:none}
     <label class="row sub"><span><b>Capitalize English</b><small>Sentence starts and the word “I”</small></span><input class="sw" type="checkbox" data-key="capitalize" data-needs="autocorrect"></label>
     <label class="row sub"><span><b>Use দাঁড়ি (।) in Bengali</b><small>Turn a sentence-ending “.” into “।”</small></span><input class="sw" type="checkbox" data-key="dari" data-needs="autocorrect"></label>
     <label class="row"><span><b>Spoken punctuation</b><small>Say “দাঁড়ি”, “কমা”, “নতুন লাইন”, “comma”…</small></span><input class="sw" type="checkbox" data-key="commands"></label>
-    <label class="row"><span><b>End each pause with । or .</b><small>Adds a sentence end whenever you stop speaking</small></span><input class="sw" type="checkbox" data-key="autoEnd"></label>
+    <label class="row"><span><b>Auto punctuation</b><small>Ends each pause with । . or ? and adds commas before কিন্তু, তবে, কারণ, but</small></span><input class="sw" type="checkbox" data-key="autoPunct"></label>
     <label class="row"><span><b>Numbers</b><small>Which digits to write</small></span>
       <select data-key="digits"><option value="keep">As recognized</option><option value="bn">০১২ in Bengali mode</option><option value="en">Always 012</option></select></label>
 
@@ -242,7 +242,7 @@ body.mini>header,body.mini>main,body.mini>footer,body.mini>#toast{display:none}
     </div>
     <div id="androidGroup" hidden>
       <h3>Type into other Android apps</h3>
-      <span class="note"><a href="AmirusDictator.apk" download>Download the Amirus Dictator keyboard</a> (29 KB). Install it, follow its three set-up steps, then pick it as your keyboard in any app and tap its mic.</span>
+      <span class="note"><a href="AmirusDictator.apk" download>Download the Amirus Dictator app</a>. It gives you two ways to dictate into any app: a voice keyboard, or a small mic that floats over other apps while you keep your normal keyboard. Open the app and follow its set-up steps.</span>
     </div>
 
     <h3>Appearance</h3>
@@ -285,7 +285,7 @@ const els = {text:$('text'), interim:$('interim'), status:$('status'), count:$('
 
 /* ---------- settings ---------- */
 const DEF = {lang:'bn', bnLocale:'bn-BD', enLocale:'en-US', autocorrect:true, capitalize:true, dari:true,
-  commands:true, autoEnd:false, digits:'keep', keepListening:true, autoCopy:false, wake:true,
+  commands:true, autoPunct:true, digits:'keep', keepListening:true, autoCopy:false, wake:true,
   theme:'system', fontSize:20, replacements:'', typeOut:false, liveType:true};
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); }catch{ return d; } },
@@ -378,8 +378,16 @@ function tidy(t, bn){
   return t.replace(/^[ \t]+|[ \t]+$/g, '');
 }
 const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+// Auto punctuation. A phrase is a question if it holds a Bengali question word or starts with an English one.
+const QUESTION_BN = new RegExp((EDGE_L + '(?:কি|কী|কেন|কেমন|কোথায়|কোথা|কখন|কবে|কীভাবে|কিভাবে|কিসের|কীসের|কে|কারা|কার|কাকে|কোন|কোনটা|কত|কতটা|কতক্ষণ|কতদিন|কয়টা|কয়জন|নাকি)' + EDGE_R).normalize('NFC'), 'u');
+const QUESTION_EN = /^(?:what|why|how|when|where|who|whom|whose|which|is|are|am|was|were|do|does|did|can|could|would|will|should|shall|have|has|may|might)\b/i;
+const COMMA_BEFORE = new RegExp('(?<=[^\\s,।.?!;:])[ \\t]+(কিন্তু|তবে|কারণ|but)(?=\\s)'.normalize('NFC'), 'giu');
+function endMark(whole, bn){
+  const question = (bn ? QUESTION_BN : QUESTION_EN).test(whole.normalize('NFC').trim());
+  return question ? '?' : bn && S.dari ? '।' : '.';
+}
 // Mirrored in android/src/dev/amirus/dictator/TextFix.java: keep the two in step.
-function processPhrase(raw, before, partial){
+function processPhrase(raw, before, partial, whole){
   const bn = S.lang === 'bn';
   let t = raw.normalize('NFC').trim();
   if (!t) return '';
@@ -388,7 +396,11 @@ function processPhrase(raw, before, partial){
   if (S.autocorrect) t = tidy(t, bn);
   if (S.digits === 'bn' && bn) t = t.replace(/\d/g, d => BN_DIGITS[d]);
   else if (S.digits === 'en') t = t.replace(/[০-৯]/g, d => BN_DIGITS.indexOf(d));
-  if (S.autoEnd && !partial && /[^\s.?!।,;:]$/.test(t)) t += bn ? '।' : '.';
+  if (S.autoPunct) {
+    t = t.replace(COMMA_BEFORE, ', $1');
+    // `whole` is the full phrase when only its tail is being typed (live typing), so a question is still spotted.
+    if (!partial && /[^\s.?!।,;:]$/.test(t)) t += endMark(whole || raw, bn);
+  }
   if (S.autocorrect && S.capitalize) {
     const ctx = before.replace(/[ \t]+$/, '');
     if (ctx === '' || /[.?!।\n]$/.test(ctx)) t = t.replace(/^(\s*)([a-z])/, (m, s, c) => s + c.toUpperCase());
@@ -655,8 +667,8 @@ function seam(fwords){
 function typeOutside(raw){
   if (!canTypeOut()) return resetLive();
   const fwords = wordsOf(raw), rest = fwords.slice(seam(fwords)).join(' ');
-  if (rest) sendOut(processPhrase(rest, extCtx));
-  else if (liveTyped.length && S.autoEnd && !/[.?!।]\s*$/.test(extCtx)) sendOut(S.lang === 'bn' ? '।' : '.');
+  if (rest) sendOut(processPhrase(rest, extCtx, false, raw));
+  else if (liveTyped.length && S.autoPunct && !/[.?!।]\s*$/.test(extCtx)) sendOut(endMark(raw, S.lang === 'bn'));
   // Words typed past the end of this phrase already belong to the next one.
   liveTyped = liveTyped.slice(fwords.length);
   snaps = [];

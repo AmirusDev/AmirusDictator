@@ -28,7 +28,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private InputMethodManager imm;
-    private Button micStep, enableStep, pickStep;
+    private Button micStep, enableStep, pickStep, floatStep;
     private LinearLayout root;
 
     @Override
@@ -51,6 +51,11 @@ public class MainActivity extends Activity {
         pickStep = step(v -> imm.showInputMethodPicker());
         text("After that, tap ⌨ on the keyboard (or the keyboard icon in the navigation bar) to switch between this and your normal keyboard.", 13, false);
 
+        heading("Or: a floating mic");
+        text("Keep your normal keyboard. A small mic button floats over other apps whenever you are in a text box; tap it and speak. Hold it to switch language, drag it to move it.", 14, false);
+        floatStep = step(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        text("In the list that opens, choose Amirus Dictator floating mic and turn it on. If Android says the setting is restricted, open this app's App info page, tap the three dots at the top right, and choose Allow restricted settings. Android asks for this because it is how an app types into other apps.", 13, false);
+
         heading("Try it");
         EditText tryBox = new EditText(this);
         tryBox.setHint("Tap here, then tap the mic…");
@@ -63,11 +68,12 @@ public class MainActivity extends Activity {
         toggle("Capitalize English", "capitalize", true);
         toggle("Use দাঁড়ি (।) in Bengali", "dari", true);
         toggle("Spoken punctuation (“দাঁড়ি”, “কমা”, “নতুন লাইন”, “comma”…)", "commands", true);
-        toggle("End each pause with । or .", "autoEnd", false);
+        toggle("Auto punctuation (। . ? at each pause, commas before কিন্তু, তবে, কারণ, but)", "autoPunct", true);
         choice("Numbers", "digits", new String[]{"As recognized", "০১২ in Bengali mode", "Always 012"}, new String[]{"keep", "bn", "en"});
 
         heading("Listening");
         toggle("Keep listening through pauses", "keepListening", true);
+        toggle("Long sessions (loses fewer words between phrases, but can be less accurate)", "longSession", false);
         toggle("Start listening when the keyboard opens", "autoStart", false);
         choice("Bengali accent", "bnLocale", new String[]{"Bangladesh", "India"}, new String[]{"bn-BD", "bn-IN"});
         choice("English accent", "enLocale", new String[]{"US", "UK", "India"}, new String[]{"en-US", "en-GB", "en-IN"});
@@ -137,6 +143,9 @@ public class MainActivity extends Activity {
         pickStep.setText((picked ? "✓  " : "3.  ") + "Switch to it");
         micStep.setEnabled(!mic);
         pickStep.setEnabled(enabled);
+        String services = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        boolean floating = services != null && services.contains(getPackageName() + "/");
+        floatStep.setText(floating ? "✓  Floating mic is on" : "Turn on the floating mic");
     }
 
     // ---------- small view helpers ----------

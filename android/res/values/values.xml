@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Amirus Dictator</string>
+    <string name="floating_mic_label">Amirus Dictator floating mic</string>
+    <string name="floating_mic_description">Shows a small mic button while you are in a text box, and types what you say into that box. It reads only the text box you are dictating into, and sends nothing anywhere itself.</string>
     <style name="AppTheme" parent="android:Theme.Material.Light">
         <item name="android:colorPrimary">#0F766E</item>
         <item name="android:colorPrimaryDark">#0B5A54</item>

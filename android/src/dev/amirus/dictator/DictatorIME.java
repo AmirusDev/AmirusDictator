@@ -1,21 +1,14 @@
 package dev.amirus.dictator;
 
-import android.Manifest;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -28,19 +21,13 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-
 /** A voice keyboard: pick it in any app, tap the mic, and speech is typed into the focused field. */
-public class DictatorIME extends InputMethodService implements RecognitionListener {
+public class DictatorIME extends InputMethodService implements Dictation.Sink {
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable relisten = this::listen;
     private SharedPreferences prefs;
-    private SpeechRecognizer recognizer;
-    private boolean want, bn = true, composing;
-    private int emptyRounds, errorRounds;
-    // Android 13+ can keep one recognition session open across pauses, so nothing is lost between phrases.
-    // Turned off for good if the phone's speech service rejects it.
-    private boolean segmented = Build.VERSION.SDK_INT >= 33, segmentSeen;
+    private Dictation dictation;
+    private boolean composing;
+    private String leadForPhrase = "";
     private TextView status, langKey, endKey;
     private MicView mic;
     private int cKey, cInk;
@@ -49,6 +36,7 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
     public void onCreate() {
         super.onCreate();
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        dictation = new Dictation(this, prefs, this);
     }
 
     @Override
@@ -86,14 +74,17 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
         root.addView(status, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout top = row(root);
-        langKey = key("", v -> toggleLang());
+        langKey = key("", v -> {
+            endComposing();
+            dictation.toggleLanguage();
+        });
         langKey.setTextSize(16);
         add(top, langKey, 1);
         mic = new MicView(this, dark ? 0xFF14B8A6 : 0xFF0F766E, 0xFFD92D20);
         mic.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            if (want) stop();
-            else start();
+            if (dictation.listening()) dictation.stop();
+            else dictation.start();
         });
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(68), dp(68));
         micLp.setMargins(dp(18), dp(2), dp(18), dp(2));
@@ -122,7 +113,7 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
         enter.setContentDescription("Enter");
         add(bottom, enter, 1.2f);
 
-        refresh();
+        state(dictation.listening(), dictation.status());
         return root;
     }
 
@@ -162,47 +153,25 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void refresh() {
-        if (status == null) return;
-        langKey.setText(bn ? "বাংলা" : "English");
-        endKey.setText(bn && prefs.getBoolean("dari", true) ? "।" : ".");
-        mic.setLive(want);
-        setStatus(want ? listeningText() : "Tap the mic and speak");
-    }
-
-    private String listeningText() {
-        return "Listening · " + (bn ? "বাংলা" : "English");
-    }
-
-    private void setStatus(String text) {
-        if (status != null) status.setText(text);
-    }
-
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        bn = !"en".equals(prefs.getString("lang", "bn"));
         composing = false;
-        refresh();
-        if (!want && !restarting && prefs.getBoolean("autoStart", false)) start();
+        state(dictation.listening(), dictation.status());
+        if (!dictation.listening() && !restarting && prefs.getBoolean("autoStart", false)) dictation.start();
     }
 
     @Override
     public void onFinishInputView(boolean finishingInput) {
         super.onFinishInputView(finishingInput);
         endComposing();
-        if (want) {
-            want = false;
-            handler.removeCallbacks(relisten);
-            if (recognizer != null) recognizer.cancel();
-        }
-        refresh();
+        if (dictation.listening()) dictation.cancel();
     }
 
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
-        if (recognizer != null) recognizer.destroy();
+        dictation.destroy();
         super.onDestroy();
     }
 
@@ -211,11 +180,7 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
     private void settle() {
         if (!composing) return;
         endComposing();
-        if (want && recognizer != null) {
-            recognizer.cancel();
-            handler.removeCallbacks(relisten);
-            handler.postDelayed(relisten, 150);
-        }
+        dictation.restart();
     }
 
     private void typeKey(String text) {
@@ -269,105 +234,7 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
         if (imm != null) imm.showInputMethodPicker();
     }
 
-    private void toggleLang() {
-        bn = !bn;
-        prefs.edit().putString("lang", bn ? "bn" : "en").apply();
-        if (want && recognizer != null) {
-            endComposing();
-            recognizer.cancel();
-            handler.removeCallbacks(relisten);
-            handler.postDelayed(relisten, 150);
-        }
-        refresh();
-    }
-
-    // ---------- speech ----------
-    private void start() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            setStatus("Allow the microphone in the Amirus Dictator app");
-            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            return;
-        }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            setStatus("No speech service. Install or enable the Google app.");
-            return;
-        }
-        want = true;
-        emptyRounds = 0;
-        errorRounds = 0;
-        listen();
-    }
-
-    private void stop() {
-        want = false;
-        handler.removeCallbacks(relisten);
-        if (recognizer != null) recognizer.stopListening();   // still delivers the phrase in progress
-        refresh();
-    }
-
-    private void halt(String message) {
-        want = false;
-        handler.removeCallbacks(relisten);
-        if (recognizer != null) recognizer.cancel();
-        refresh();
-        setStatus(message);
-    }
-
-    private void listen() {
-        handler.removeCallbacks(relisten);
-        if (!want) return;
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizer.setRecognitionListener(this);
-        }
-        String locale = bn ? prefs.getString("bnLocale", "bn-BD") : prefs.getString("enLocale", "en-US");
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale);
-        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-        // Do not cut a sentence at a short breath.
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
-        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
-        if (segmented && prefs.getBoolean("keepListening", true)) {
-            i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
-        }
-        try {
-            recognizer.startListening(i);
-        } catch (RuntimeException e) {
-            halt("Could not start the speech service");
-            return;
-        }
-        refresh();
-    }
-
-    /** Throws the recognizer away so the next listen() creates a new one. */
-    private void fresh() {
-        if (recognizer != null) recognizer.destroy();
-        recognizer = null;
-    }
-
-    /** Decides what happens after a phrase or a silent round. */
-    private void next() {
-        if (!want) {
-            refresh();
-        } else if (!prefs.getBoolean("keepListening", true)) {
-            want = false;
-            refresh();
-        } else if (emptyRounds >= 4) {
-            halt("Paused after silence. Tap the mic to continue.");
-        } else {
-            handler.postDelayed(relisten, 40);
-        }
-    }
-
-    private static String first(Bundle results) {
-        ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        return list == null || list.isEmpty() || list.get(0) == null ? "" : list.get(0);
-    }
-
+    // ---------- text from the recognizer ----------
     private void endComposing() {
         if (!composing) return;
         composing = false;
@@ -376,131 +243,42 @@ public class DictatorIME extends InputMethodService implements RecognitionListen
     }
 
     @Override
-    public void onPartialResults(Bundle partialResults) {
-        String text = first(partialResults);
+    public void partial(String text) {
         InputConnection ic = getCurrentInputConnection();
-        if (text.isEmpty() || ic == null) return;
-        String lead = "";
+        if (ic == null) return;
         if (!composing) {
             CharSequence before = ic.getTextBeforeCursor(1, 0);
-            if (before != null && before.length() > 0 && !Character.isWhitespace(before.charAt(0))) lead = " ";
+            leadForPhrase = before != null && before.length() > 0 && !Character.isWhitespace(before.charAt(0)) ? " " : "";
             composing = true;
-            leadForPhrase = lead;
         }
         ic.setComposingText(leadForPhrase + text, 1);
     }
 
-    private String leadForPhrase = "";
-
     @Override
-    public void onResults(Bundle results) {
-        commit(results);
-        errorRounds = 0;
-        next();
-    }
-
-    /** A finished phrase inside a long session; the session itself keeps listening. */
-    @Override
-    public void onSegmentResults(Bundle segmentResults) {
-        segmentSeen = true;
-        commit(segmentResults);
-        errorRounds = 0;
-    }
-
-    @Override
-    public void onEndOfSegmentedSession() {
-        endComposing();
-        next();
-    }
-
-    private void commit(Bundle results) {
-        String text = first(results);
+    public void result(String text) {
         InputConnection ic = getCurrentInputConnection();
-        if (text.trim().isEmpty() || ic == null) {
+        if (text.isEmpty() || ic == null) {
             endComposing();
-            emptyRounds++;
-        } else {
-            emptyRounds = 0;
-            ic.beginBatchEdit();
-            if (composing) {
-                ic.commitText("", 1);
-                composing = false;
-            }
-            CharSequence before = ic.getTextBeforeCursor(80, 0);
-            String out = TextFix.process(text, before == null ? "" : before.toString(), bn, prefs);
-            if (!out.isEmpty()) ic.commitText(out, 1);
-            ic.endBatchEdit();
-        }
-    }
-
-    @Override
-    public void onError(int error) {
-        endComposing();
-        if (!want) {
-            refresh();
             return;
         }
-        boolean silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-        if (segmented && !segmentSeen && !silence) {
-            // This phone's speech service does not do long sessions: fall back to one phrase at a time.
-            segmented = false;
-            fresh();
-            handler.postDelayed(relisten, 150);
-            return;
+        ic.beginBatchEdit();
+        if (composing) {
+            ic.commitText("", 1);
+            composing = false;
         }
-        switch (error) {
-            case SpeechRecognizer.ERROR_NO_MATCH:
-            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                emptyRounds++;
-                next();
-                break;
-            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-            case SpeechRecognizer.ERROR_CLIENT:
-                if (++errorRounds > 5) {
-                    halt("The speech service is not responding. Tap the mic to retry.");
-                } else {
-                    fresh();   // a busy recognizer rarely recovers; a new one starts at once
-                    handler.postDelayed(relisten, 150);
-                }
-                break;
-            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                halt("Microphone permission is missing. Open the Amirus Dictator app.");
-                break;
-            case SpeechRecognizer.ERROR_NETWORK:
-            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-            case SpeechRecognizer.ERROR_SERVER:
-                halt("Can't reach the speech service. Check your internet.");
-                break;
-            case SpeechRecognizer.ERROR_AUDIO:
-                halt("The microphone is busy or unavailable.");
-                break;
-            default:
-                halt("This language isn't available in your phone's speech service.");
-        }
+        CharSequence before = ic.getTextBeforeCursor(80, 0);
+        String out = TextFix.process(text, before == null ? "" : before.toString(), dictation.bengali(), prefs);
+        if (!out.isEmpty()) ic.commitText(out, 1);
+        ic.endBatchEdit();
     }
 
     @Override
-    public void onReadyForSpeech(Bundle params) {
-        if (want) setStatus(listeningText());
-    }
-
-    @Override
-    public void onBeginningOfSpeech() {
-    }
-
-    @Override
-    public void onRmsChanged(float rmsdB) {
-    }
-
-    @Override
-    public void onBufferReceived(byte[] buffer) {
-    }
-
-    @Override
-    public void onEndOfSpeech() {
-    }
-
-    @Override
-    public void onEvent(int eventType, Bundle params) {
+    public void state(boolean listening, String message) {
+        if (status == null) return;
+        boolean bn = dictation.bengali();
+        langKey.setText(bn ? "বাংলা" : "English");
+        endKey.setText(bn && prefs.getBoolean("dari", true) ? "।" : ".");
+        mic.setLive(listening);
+        status.setText(message);
     }
 }
