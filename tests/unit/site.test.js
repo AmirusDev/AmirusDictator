@@ -95,6 +95,16 @@ test('the web app manifest is valid and its icons are the size they claim', () =
   assert.equal(pngSize('icons/apple-touch-icon.png'), '180x180');
 });
 
+test('the page fits phones: it reaches under the notch and makes room for the Android keyboard', () => {
+  const viewport = read('index.html').match(/<meta name="viewport" content="([^"]*)">/)[1].split(/,\s*/);
+  assert.ok(viewport.includes('width=device-width'));
+  assert.ok(viewport.includes('viewport-fit=cover'));
+  // Safari reports this key as unknown in its console; the end-to-end tests expect exactly that line
+  // (tests/e2e/helpers/app.js). If the key goes, that allowance has to go with it.
+  assert.ok(viewport.includes('interactive-widget=resizes-content'));
+  assert.ok(!viewport.some(part => /user-scalable|maximum-scale/.test(part)), 'zooming is never switched off');
+});
+
 test('files other parts of the project depend on are still in place', () => {
   // android/build.sh copies the launcher icon from here; the helper and the app link to the downloads.
   for (const file of ['icon-192.png', 'icon-512.png', 'AmirusDictatorHelper.exe', 'AmirusDictator.apk', '.nojekyll']) assert.ok(exists(file), file);

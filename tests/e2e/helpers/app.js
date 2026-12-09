@@ -54,11 +54,17 @@ async function openApp(app, { query = '', speech = true, context: options = {}, 
   return { context, page, problems };
 }
 
+/* The one thing a browser may say about the app. index.html asks Android browsers to make room for their on-screen
+   keyboard with the viewport key interactive-widget. Safari does not know that key yet and reports it in its console
+   every time the page loads, which changes nothing in Safari. Anything else it says is still a problem. */
+const EXPECTED = ENGINE === 'webkit' ? ['error: Viewport argument key "interactive-widget" not recognized and ignored.'] : [];
+
 /* Collects everything a page complains about: script errors, console errors and warnings, failed requests. */
 function watch(page) {
   const problems = [];
+  const note = problem => { if (!EXPECTED.includes(problem)) problems.push(problem); };
   page.on('pageerror', err => problems.push('error: ' + err.message));
-  page.on('console', msg => { if (msg.type() === 'error' || msg.type() === 'warning') problems.push(msg.type() + ': ' + msg.text()); });
+  page.on('console', msg => { if (msg.type() === 'error' || msg.type() === 'warning') note(msg.type() + ': ' + msg.text()); });
   page.on('requestfailed', req => problems.push('failed: ' + req.url() + ' ' + (req.failure() ? req.failure().errorText : '')));
   page.on('response', res => { if (res.status() >= 400) problems.push(res.status() + ': ' + res.url()); });
   return problems;
