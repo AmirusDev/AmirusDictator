@@ -1,0 +1,237 @@
+/* Amirus Dictator: runs the browser's speech recognizer and keeps it listening across pauses.
+   Shared by the web app and the Chrome extension. Loads as a plain script (global AmirusSpeech) or with require().
+
+   The Web Speech API is unreliable in ways this file hides from its callers:
+   - A session ends by itself after every phrase (always on Android and iOS, often on desktop): it is restarted.
+   - Chrome's recognizer sometimes goes quiet: words stay "pending" and never become final, or it hears speech
+     and returns nothing. A watchdog notices within a few seconds, keeps the words already heard, and starts a
+     fresh session.
+   - The speech service drops its connection now and then: a few retries happen before giving up.
+   - A session can end with words that never became final: they are kept rather than lost.
+   - Where Apple does not allow speech recognition (a web app on the Home Screen, another app's built-in
+     browser), a session can start and then do nothing at all: no sound, no error, no end. */
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.AmirusSpeech = api;
+})(typeof globalThis !== 'undefined' ? globalThis : self, function () {
+  'use strict';
+
+  var TIMING = {
+    tick: 500,          // how often the watchdog looks
+    pending: 1500,      // unchanged pending words are made final after this long
+    deaf: 6000,         // speech heard but nothing recognized for this long: start over
+    kickGrace: 2000,    // how long stop() gets to deliver its final words before the session is dropped
+    stopGrace: 3000,    // after the user stops: how long the session gets to close before the mic is released by force
+    quickEnd: 700,      // a session shorter than this counts as a failed start
+    quickEndLimit: 5,   // this many failed starts in a row: give up
+    networkRetries: 3,
+    networkSession: 10000,   // a session that ran this long before its connection dropped had a working service
+    restart: 30,        // pause before the next session
+    restartAfterNetworkError: 600
+  };
+
+  var realClock = {
+    now: function () { return Date.now(); },
+    setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+    clearTimeout: function (id) { clearTimeout(id); },
+    setInterval: function (fn, ms) { return setInterval(fn, ms); },
+    clearInterval: function (id) { clearInterval(id); }
+  };
+
+  /* o.recognizer()  returns the SpeechRecognition constructor to use, or a falsy value if there is none
+     o.config()      returns {locale, lang, keepListening}; read at the start of every session
+     o.singleShot    true where continuous mode misbehaves (Android repeats words, iOS ends anyway):
+                     each session then hears one phrase and the next one starts by itself
+     o.hidden()      optional; true when the page cannot keep a microphone open (used to explain a failure)
+     o.startTimeout  optional; a session that shows no sign of life for this many ms after starting is given up
+                     on with the error 'service'. Only for places where that is a known way of failing: elsewhere
+                     a session rightly stays silent for as long as the browser's microphone question is open.
+     o.clock         optional; replaces Date.now and the timers (tests)
+     o.hooks         begin()                a new dictation run is about to start
+                     state(listening)       listening turned on or off
+                     interim(text, lang)    the words heard so far that may still change ('' clears them)
+                     final(text, lang)      a finished phrase, with the language it was spoken in
+                     hearing(active)        optional; speech was detected or stopped
+                     reset()                optional; a session ended, forget per-phrase state
+                     error(code)            dictation stopped: 'unsupported' | 'blocked' | 'paused' | 'service' |
+                                            'no-mic' | 'network' | 'language' | 'hidden' | 'unstable' */
+  function createDictation(o) {
+    var hooks = o.hooks || {};
+    var clock = o.clock || realClock;
+    var call = function (name, a, b) { if (typeof hooks[name] === 'function') hooks[name](a, b); };
+
+    var session = null;        // the current session: {rec, lang, dropped, over}
+    var want = false;          // the user wants dictation on
+    var shown = false;         // the listening state last reported through hooks.state
+    var worked = false;        // this run has had a session that really captured audio
+    var forceRestart = false, startedAt = 0, quickEnds = 0, netErrors = 0;
+    var pending = '', pendingSince = 0, speechSince = 0, kickedAt = 0;   // watchdog state
+    var watchdog = null, restartTimer = null;
+
+    function setShown(live) {
+      if (shown === live) return;
+      shown = live;
+      call('state', live);
+    }
+    function clearTimers() {
+      if (watchdog !== null) { clock.clearInterval(watchdog); watchdog = null; }
+      if (restartTimer !== null) { clock.clearTimeout(restartTimer); restartTimer = null; }
+    }
+    function fail(code) {
+      want = false;
+      clearTimers();
+      setShown(false);
+      call('error', code);
+    }
+    function restartSoon(ms) {
+      if (restartTimer !== null) clock.clearTimeout(restartTimer);
+      restartTimer = clock.setTimeout(function () { restartTimer = null; if (want) spawn(); }, ms);
+    }
+    function countQuickEnd() {
+      quickEnds = clock.now() - startedAt < TIMING.quickEnd ? quickEnds + 1 : 0;
+      if (quickEnds <= TIMING.quickEndLimit) return true;
+      fail(typeof o.hidden === 'function' && o.hidden() ? 'hidden' : 'unstable');
+      return false;
+    }
+
+    function spawn() {
+      var Ctor = o.recognizer();
+      if (!Ctor) { fail('unsupported'); return; }
+      var cfg = o.config();
+      var rec = new Ctor();
+      var me = {rec: rec, lang: cfg.lang, dropped: false, over: false, alive: false};
+      session = me;
+      rec.lang = cfg.locale;
+      rec.continuous = !!cfg.keepListening && !o.singleShot;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+
+      rec.onstart = function () { me.alive = true; };
+      rec.onaudiostart = function () { me.alive = true; if (session === me) worked = true; };
+      rec.onresult = function (e) {
+        me.alive = true;
+        if (me.over || me.dropped) return;
+        // A session the user has just stopped still delivers its last words, even if a new one has started.
+        for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) call('final', e.results[i][0].transcript, me.lang);
+        if (session !== me) return;
+        // Everything not final yet, including parts the browser reported in earlier events.
+        var live = '';
+        for (var j = 0; j < e.results.length; j++) if (!e.results[j].isFinal) live += e.results[j][0].transcript;
+        if (live !== pending) { pending = live; pendingSince = clock.now(); }
+        speechSince = 0; netErrors = 0; worked = true;
+        call('interim', live, me.lang);
+      };
+      rec.onspeechstart = function () { me.alive = true; if (session === me) { speechSince = clock.now(); call('hearing', true); } };
+      rec.onspeechend = function () { if (session === me) { speechSince = 0; call('hearing', false); } };
+      rec.onerror = function (e) {
+        me.alive = true;
+        if (session !== me) return;
+        var code = e && e.error;
+        // Once a run has been heard, a refusal means the browser wants a new tap (iOS), not that the mic is blocked.
+        if (code === 'not-allowed') fail(worked ? 'paused' : 'blocked');
+        else if (code === 'service-not-allowed') fail(worked ? 'paused' : 'service');
+        else if (code === 'audio-capture') fail('no-mic');
+        else if (code === 'network') {
+          // A session that ran for a while and then lost its connection is a hiccup (Edge does it about every
+          // half minute). Sessions that fail straight away, one after another, mean the service cannot be reached.
+          if (clock.now() - startedAt > TIMING.networkSession) netErrors = 1;
+          else if (++netErrors > TIMING.networkRetries) fail('network');
+        }
+        else if (code === 'language-not-supported') fail('language');
+      };
+      rec.onend = function () {
+        me.over = true; me.alive = true;
+        if (session !== me) return;
+        var leftover = pending;
+        pending = ''; speechSince = 0; kickedAt = 0;
+        if (leftover) call('final', leftover, me.lang);   // heard but never made final, e.g. the connection dropped
+        call('reset');
+        call('interim', '');
+        call('hearing', false);
+        if (want && (o.config().keepListening || forceRestart)) {
+          forceRestart = false;
+          if (countQuickEnd()) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
+        } else {
+          want = false;
+          clearTimers();
+          setShown(false);
+        }
+      };
+
+      startedAt = clock.now();
+      try {
+        rec.start();
+        setShown(true);
+      } catch (err) {
+        // The browser refused to start right now (it does while an older session is still closing): try again.
+        session = null;
+        if (countQuickEnd()) restartSoon(250);
+      }
+    }
+
+    function tick() {
+      if (!want || !session) return;
+      var now = clock.now();
+      if (o.startTimeout && !session.alive && now - startedAt >= o.startTimeout) {
+        var mute = session;                          // started, and then nothing at all
+        mute.dropped = true;
+        session = null;
+        try { mute.rec.abort(); } catch (e) { /* it never ran */ }
+        fail('service');
+        return;
+      }
+      if (kickedAt) {
+        if (now - kickedAt < TIMING.kickGrace) return;
+        kickedAt = 0;                                // stop() was ignored: drop the session and start over
+        var stuck = session, lost = pending;
+        pending = '';
+        stuck.dropped = true;
+        session = null;                              // its end event, whenever it comes, must not start another session
+        try { stuck.rec.abort(); } catch (e) { /* already gone */ }
+        if (lost) call('final', lost, stuck.lang);
+        spawn();
+      } else if ((pending && now - pendingSince > TIMING.pending) || (speechSince && !pending && now - speechSince > TIMING.deaf)) {
+        kickedAt = now; speechSince = 0; forceRestart = true;
+        try { session.rec.stop(); } catch (e) { /* not running */ }   // stop() makes the browser finalize what it has, then onend restarts
+      }
+    }
+
+    return {
+      /* Must be called straight from a tap or key press: iOS refuses a microphone that is asked for later. */
+      start: function () {
+        if (want) return true;
+        if (!o.recognizer()) { call('error', 'unsupported'); return false; }
+        clearTimers();
+        want = true; worked = false; forceRestart = false;
+        quickEnds = 0; netErrors = 0; pending = ''; speechSince = 0; kickedAt = 0;
+        call('begin');
+        watchdog = clock.setInterval(tick, TIMING.tick);
+        spawn();
+        return want;
+      },
+      /* Stops listening; the phrase in progress is still delivered. */
+      stop: function () {
+        var closing = session;
+        want = false;
+        clearTimers();
+        try { if (closing) closing.rec.stop(); } catch (e) { /* not running */ }
+        setShown(false);
+        // A recognizer that ignores stop() would keep the microphone open: release it.
+        if (closing && !closing.over) clock.setTimeout(function () {
+          if (!closing.over) try { closing.rec.abort(); } catch (e) { /* already gone */ }
+        }, TIMING.stopGrace);
+      },
+      /* Ends the current session and starts a new one with the current config (language or accent changed). */
+      relaunch: function () {
+        if (!want || !session) return;
+        forceRestart = true;
+        try { session.rec.stop(); } catch (e) { /* not running */ }
+      },
+      get listening() { return want; }
+    };
+  }
+
+  return {createDictation: createDictation, TIMING: TIMING};
+});

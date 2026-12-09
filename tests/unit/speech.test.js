@@ -1,0 +1,491 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createDictation, TIMING } = require('../../core/speech.js');
+
+/* ---------- a clock the test moves by hand ---------- */
+function fakeClock() {
+  let now = 1000, nextId = 1;
+  const timers = new Map();
+  const add = (fn, ms, every) => { const id = nextId++; timers.set(id, { fn, at: now + ms, every }); return id; };
+  return {
+    now: () => now,
+    setTimeout: (fn, ms) => add(fn, ms, 0),
+    clearTimeout: id => timers.delete(id),
+    setInterval: (fn, ms) => add(fn, ms, ms),
+    clearInterval: id => timers.delete(id),
+    pending: () => timers.size,
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        let due = null, dueId = 0;
+        for (const [id, t] of timers) if (t.at <= end && (!due || t.at < due.at)) { due = t; dueId = id; }
+        if (!due) break;
+        now = due.at;
+        if (due.every) due.at += due.every; else timers.delete(dueId);
+        due.fn();
+      }
+      now = end;
+    },
+  };
+}
+
+/* ---------- a recognizer the test speaks through ---------- */
+function fakeRecognizer() {
+  const made = [];
+  class Rec {
+    constructor() { this.started = false; this.stopped = 0; this.aborted = 0; this.results = []; made.push(this); }
+    start() { if (Rec.throwOnStart) throw new Error('InvalidStateError'); this.started = true; if (this.onstart && !Rec.mute) this.onstart(); }
+    stop() { this.stopped++; if (Rec.finalizeOnStop) this.finishWith(Rec.finalizeOnStop === true ? null : Rec.finalizeOnStop); }
+    abort() { this.aborted++; this.end(); }
+    audio() { if (this.onaudiostart) this.onaudiostart(); }
+    /* say('hello') reports interim words; say('hello', true) reports them as final. */
+    say(text, final) {
+      const last = this.results[this.results.length - 1];
+      const item = Object.assign([{ transcript: text }], { isFinal: !!final });
+      let index;
+      if (last && !last.isFinal) { index = this.results.length - 1; this.results[index] = item; }
+      else { index = this.results.length; this.results.push(item); }
+      this.onresult({ resultIndex: index, results: this.results });
+    }
+    finishWith(text) {   // what a well-behaved recognizer does on stop(): final words, then end
+      const last = this.results[this.results.length - 1];
+      if (last && !last.isFinal) this.say(text || last[0].transcript, true);
+      this.end();
+    }
+    error(code) { this.onerror({ error: code }); }
+    end() { if (!this.ended) { this.ended = true; this.onend(); } }
+  }
+  Rec.made = made;
+  Rec.last = () => made[made.length - 1];
+  return Rec;
+}
+
+function setup(options = {}) {
+  const clock = fakeClock();
+  const Rec = fakeRecognizer();
+  const log = [];
+  const config = Object.assign({ locale: 'bn-BD', lang: 'bn', keepListening: true }, options.config);
+  const hooks = {};
+  for (const name of ['begin', 'state', 'interim', 'final', 'hearing', 'reset', 'error']) hooks[name] = (a, b) => log.push(b === undefined ? [name, a] : [name, a, b]);
+  const dictation = createDictation({
+    recognizer: () => options.noRecognizer ? null : Rec,
+    config: () => config,
+    singleShot: !!options.singleShot,
+    hidden: () => !!options.hidden,
+    startTimeout: options.startTimeout,
+    clock,
+    hooks,
+  });
+  const only = name => log.filter(e => e[0] === name).map(e => e.slice(1));
+  return { clock, Rec, log, config, dictation, only, finals: () => only('final').map(e => e[0]), errors: () => only('error').map(e => e[0]) };
+}
+
+test('a phrase arrives as interim words, then as one final phrase', () => {
+  const s = setup();
+  assert.equal(s.dictation.start(), true);
+  const rec = s.Rec.last();
+  assert.equal(rec.lang, 'bn-BD');
+  assert.equal(rec.continuous, true);
+  assert.equal(rec.interimResults, true);
+  rec.say('আমি');
+  rec.say('আমি ভাত');
+  rec.say('আমি ভাত খাই', true);
+  assert.deepEqual(s.only('interim'), [['আমি', 'bn'], ['আমি ভাত', 'bn'], ['', 'bn']]);
+  assert.deepEqual(s.only('final'), [['আমি ভাত খাই', 'bn']]);
+  assert.deepEqual(s.only('state'), [[true]]);
+  assert.equal(s.log[0][0], 'begin');
+  assert.equal(s.dictation.listening, true);
+});
+
+test('Android and iOS use one-phrase sessions', () => {
+  const s = setup({ singleShot: true });
+  s.dictation.start();
+  assert.equal(s.Rec.last().continuous, false);
+});
+
+test('a session that ends is replaced without reporting a state change', () => {
+  const s = setup({ singleShot: true });
+  s.dictation.start();
+  s.clock.advance(3000);
+  s.Rec.last().say('one', true);
+  s.Rec.last().end();
+  assert.equal(s.Rec.made.length, 1);
+  s.clock.advance(TIMING.restart);
+  assert.equal(s.Rec.made.length, 2);
+  assert.ok(s.Rec.last().started);
+  assert.deepEqual(s.only('state'), [[true]]);
+  assert.deepEqual(s.only('reset').length, 1);
+});
+
+test('with keep listening off, the end of a session ends dictation', () => {
+  const s = setup({ config: { keepListening: false } });
+  s.dictation.start();
+  assert.equal(s.Rec.last().continuous, false);
+  s.clock.advance(3000);
+  s.Rec.last().say('done', true);
+  s.Rec.last().end();
+  s.clock.advance(5000);
+  assert.equal(s.Rec.made.length, 1);
+  assert.deepEqual(s.only('state'), [[true], [false]]);
+  assert.equal(s.dictation.listening, false);
+  assert.equal(s.clock.pending(), 0);
+});
+
+test('words that stay pending are made final by stopping the session, which then restarts', () => {
+  const s = setup();
+  s.Rec.finalizeOnStop = true;
+  s.dictation.start();
+  const first = s.Rec.last();
+  first.say('hello there');
+  s.clock.advance(TIMING.pending - 100);
+  assert.equal(first.stopped, 0);
+  s.clock.advance(700);
+  assert.equal(first.stopped, 1);
+  assert.deepEqual(s.finals(), ['hello there']);
+  s.clock.advance(TIMING.restart);
+  assert.equal(s.Rec.made.length, 2);
+  assert.deepEqual(s.only('state'), [[true]]);
+});
+
+test('words that keep changing are left alone', () => {
+  const s = setup();
+  s.dictation.start();
+  const rec = s.Rec.last();
+  let text = 'a';
+  for (let i = 0; i < 10; i++) { rec.say(text); text += ' a'; s.clock.advance(1000); }
+  assert.equal(rec.stopped, 0);
+});
+
+test('a recognizer that ignores stop() is dropped and its words are kept', () => {
+  const s = setup();
+  s.dictation.start();
+  const stuck = s.Rec.last();
+  stuck.say('stuck words');
+  s.clock.advance(TIMING.pending + TIMING.tick);
+  assert.equal(stuck.stopped, 1);
+  assert.deepEqual(s.finals(), []);
+  s.clock.advance(TIMING.kickGrace + TIMING.tick);
+  assert.equal(stuck.aborted, 1);
+  assert.deepEqual(s.finals(), ['stuck words']);
+  assert.equal(s.Rec.made.length, 2);
+  assert.ok(s.Rec.last().started);
+  // Nothing more may come from the dropped session.
+  stuck.ended = false;
+  stuck.say('late echo', true);
+  assert.deepEqual(s.finals(), ['stuck words']);
+});
+
+test('speech that is heard but never recognized restarts the session', () => {
+  const s = setup();
+  s.Rec.finalizeOnStop = true;
+  s.dictation.start();
+  const deaf = s.Rec.last();
+  deaf.onspeechstart();
+  s.clock.advance(TIMING.deaf - 500);
+  assert.equal(deaf.stopped, 0);
+  s.clock.advance(1000);
+  assert.equal(deaf.stopped, 1);
+  s.clock.advance(TIMING.restart);
+  assert.equal(s.Rec.made.length, 2);
+  assert.deepEqual(s.only('hearing'), [[true], [false]]);
+});
+
+test('words still pending when a session ends are kept, once', () => {
+  const s = setup();
+  s.dictation.start();
+  const rec = s.Rec.last();
+  s.clock.advance(2000);
+  rec.say('first part', true);
+  rec.say('and then the line dropped');
+  rec.error('network');
+  rec.end();
+  assert.deepEqual(s.finals(), ['first part', 'and then the line dropped']);
+  s.clock.advance(TIMING.restartAfterNetworkError);
+  assert.equal(s.Rec.made.length, 2);
+  s.Rec.last().end();
+  assert.deepEqual(s.finals(), ['first part', 'and then the line dropped']);
+});
+
+test('the speech service is retried after a network drop, then given up on', () => {
+  const s = setup();
+  s.dictation.start();
+  for (let i = 0; i < TIMING.networkRetries; i++) {
+    s.clock.advance(2000);
+    s.Rec.last().error('network');
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restart);
+    assert.equal(s.Rec.made.length, i + 1, 'a retry waits longer after a network error');
+    s.clock.advance(TIMING.restartAfterNetworkError);
+    assert.equal(s.Rec.made.length, i + 2);
+  }
+  assert.deepEqual(s.errors(), []);
+  s.Rec.last().error('network');
+  assert.deepEqual(s.errors(), ['network']);
+  assert.deepEqual(s.only('state'), [[true], [false]]);
+  s.Rec.last().end();
+  s.clock.advance(5000);
+  assert.equal(s.Rec.made.length, TIMING.networkRetries + 1);
+});
+
+test('a result resets the network error count', () => {
+  const s = setup();
+  s.dictation.start();
+  for (let i = 0; i < 8; i++) {
+    s.clock.advance(2000);
+    s.Rec.last().say('ok', true);
+    s.Rec.last().error('network');
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restartAfterNetworkError);
+  }
+  assert.deepEqual(s.errors(), []);
+});
+
+test('a connection that drops after a session has run for a while is not counted towards giving up', () => {
+  const s = setup();
+  s.dictation.start();
+  for (let i = 0; i < 12; i++) {   // Edge: every session ends with a network error after about half a minute
+    s.clock.advance(29000);
+    s.Rec.last().error('network');
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restartAfterNetworkError);
+    assert.equal(s.Rec.made.length, i + 2, 'the next session starts');
+  }
+  assert.deepEqual(s.errors(), []);
+  assert.equal(s.dictation.listening, true);
+  // The service really going away still ends it: sessions that fail at once, several in a row.
+  for (let i = 0; i <= TIMING.networkRetries && !s.errors().length; i++) {
+    s.clock.advance(300);
+    s.Rec.last().error('network');
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restartAfterNetworkError);
+  }
+  assert.deepEqual(s.errors(), ['network']);
+});
+
+test('a session that starts and then shows no sign of life is given up on, where the app asks for that', () => {
+  const s = setup({ startTimeout: 8000 });
+  s.Rec.mute = true;   // Apple's recognizer in a Home Screen web app: start() returns, then nothing ever happens
+  s.dictation.start();
+  assert.deepEqual(s.only('state'), [[true]]);
+  s.clock.advance(7400);
+  assert.deepEqual(s.errors(), []);
+  s.clock.advance(1000);
+  assert.deepEqual(s.errors(), ['service']);
+  assert.deepEqual(s.only('state'), [[true], [false]]);
+  assert.equal(s.dictation.listening, false);
+  assert.equal(s.Rec.last().aborted, 1, 'the silent session is closed');
+  assert.equal(s.Rec.made.length, 1, 'and not replaced');
+  assert.equal(s.clock.pending(), 0);
+});
+
+test('any sign of life keeps a session, however long the rest takes', () => {
+  for (const sign of ['onstart', 'onaudiostart', 'onspeechstart']) {
+    const s = setup({ startTimeout: 8000 });
+    s.Rec.mute = true;
+    s.dictation.start();
+    s.clock.advance(5000);        // the user took a while to answer the microphone question
+    s.Rec.last()[sign]();
+    s.clock.advance(4000);
+    assert.deepEqual(s.errors(), [], sign);
+    assert.equal(s.dictation.listening, true, sign);
+    s.dictation.stop();
+  }
+});
+
+test('without a limit from the app, a silent start is waited for', () => {
+  const s = setup();
+  s.Rec.mute = true;   // Chrome while its "allow the microphone?" box is open
+  s.dictation.start();
+  s.clock.advance(120000);
+  assert.deepEqual(s.errors(), []);
+  assert.equal(s.dictation.listening, true);
+  assert.equal(s.Rec.made.length, 1);
+});
+
+test('errors are reported with a code the app can explain', async t => {
+  const cases = [['not-allowed', 'blocked'], ['service-not-allowed', 'service'], ['audio-capture', 'no-mic'], ['language-not-supported', 'language']];
+  for (const [raised, code] of cases) {
+    await t.test(raised, () => {
+      const s = setup();
+      s.dictation.start();
+      s.Rec.last().error(raised);
+      s.Rec.last().end();
+      assert.deepEqual(s.errors(), [code]);
+      assert.deepEqual(s.only('state'), [[true], [false]]);
+      assert.equal(s.dictation.listening, false);
+      s.clock.advance(5000);
+      assert.equal(s.Rec.made.length, 1);
+    });
+  }
+  for (const ignored of ['no-speech', 'aborted']) {
+    await t.test(ignored + ' is not an error', () => {
+      const s = setup();
+      s.dictation.start();
+      s.clock.advance(8000);
+      s.Rec.last().error(ignored);
+      s.Rec.last().end();
+      s.clock.advance(TIMING.restart);
+      assert.deepEqual(s.errors(), []);
+      assert.equal(s.Rec.made.length, 2);
+    });
+  }
+});
+
+test('a refusal after dictation has worked means "tap again", not "blocked"', async t => {
+  for (const raised of ['not-allowed', 'service-not-allowed']) {
+    await t.test(raised, () => {
+      const s = setup({ singleShot: true });
+      s.dictation.start();
+      s.Rec.last().audio();
+      s.clock.advance(2000);
+      s.Rec.last().say('first phrase', true);
+      s.Rec.last().end();
+      s.clock.advance(TIMING.restart);
+      s.Rec.last().error(raised);   // iOS refuses a microphone that is not asked for by a tap
+      s.Rec.last().end();
+      assert.deepEqual(s.errors(), ['paused']);
+      // A new run starts from scratch: a refusal now is a real block.
+      s.dictation.start();
+      s.Rec.last().error(raised);
+      assert.equal(s.errors()[1], raised === 'not-allowed' ? 'blocked' : 'service');
+    });
+  }
+});
+
+test('sessions that keep ending at once stop dictation with an explanation', () => {
+  for (const hidden of [false, true]) {
+    const s = setup({ hidden });
+    s.dictation.start();
+    for (let i = 0; i <= TIMING.quickEndLimit; i++) {
+      s.Rec.last().end();
+      s.clock.advance(TIMING.restart);
+    }
+    assert.deepEqual(s.errors(), [hidden ? 'hidden' : 'unstable']);
+    assert.equal(s.Rec.made.length, TIMING.quickEndLimit + 1);
+    assert.equal(s.clock.pending(), 0);
+  }
+});
+
+test('a session that lasted a while resets the quick-end count', () => {
+  const s = setup();
+  s.dictation.start();
+  for (let i = 0; i < 20; i++) {
+    if (i % 4 === 3) s.clock.advance(TIMING.quickEnd + 100);
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restart);
+  }
+  assert.deepEqual(s.errors(), []);
+});
+
+test('stopping still delivers the phrase in progress', () => {
+  const s = setup();
+  s.dictation.start();
+  const rec = s.Rec.last();
+  rec.say('last words');
+  s.dictation.stop();
+  assert.equal(rec.stopped, 1);
+  assert.deepEqual(s.only('state'), [[true], [false]]);
+  rec.finishWith('last words.');
+  assert.deepEqual(s.finals(), ['last words.']);
+  s.clock.advance(10000);
+  assert.equal(s.Rec.made.length, 1);
+  assert.equal(rec.aborted, 0);
+});
+
+test('after stop, a recognizer that never closes is aborted so the microphone is released', () => {
+  const s = setup();
+  s.dictation.start();
+  const rec = s.Rec.last();
+  rec.say('half a phrase');
+  s.dictation.stop();
+  s.clock.advance(TIMING.stopGrace + 10);
+  assert.equal(rec.aborted, 1);
+  assert.deepEqual(s.finals(), ['half a phrase']);
+});
+
+test('restarting quickly does not lose the words of the session that was just stopped', () => {
+  const s = setup();
+  s.dictation.start();
+  const first = s.Rec.last();
+  first.say('before the stop');
+  s.dictation.stop();
+  s.dictation.start();
+  const second = s.Rec.last();
+  assert.notEqual(first, second);
+  first.finishWith();
+  second.say('after the restart', true);
+  assert.deepEqual(s.finals(), ['before the stop', 'after the restart']);
+  assert.equal(s.dictation.listening, true);
+  assert.equal(s.Rec.made.length, 2, 'the old session ending must not start another one');
+});
+
+test('a phrase keeps the language of the session it was spoken in', () => {
+  const s = setup();
+  s.Rec.finalizeOnStop = true;
+  s.dictation.start();
+  const bengali = s.Rec.last();
+  bengali.say('আমি');
+  s.clock.advance(100);
+  s.config.lang = 'en';
+  s.config.locale = 'en-US';
+  s.dictation.relaunch();
+  assert.deepEqual(s.only('final'), [['আমি', 'bn']]);
+  s.clock.advance(TIMING.restart);
+  assert.equal(s.Rec.last().lang, 'en-US');
+  s.Rec.last().say('hello', true);
+  assert.deepEqual(s.only('final')[1], ['hello', 'en']);
+});
+
+test('relaunch restarts even when keep listening is off', () => {
+  const s = setup({ config: { keepListening: false } });
+  s.Rec.finalizeOnStop = true;
+  s.dictation.start();
+  s.clock.advance(1000);
+  s.dictation.relaunch();
+  s.clock.advance(TIMING.restart);
+  assert.equal(s.Rec.made.length, 2);
+  assert.equal(s.dictation.listening, true);
+});
+
+test('without a recognizer, start reports that the browser is unsupported', () => {
+  const s = setup({ noRecognizer: true });
+  assert.equal(s.dictation.start(), false);
+  assert.deepEqual(s.errors(), ['unsupported']);
+  assert.deepEqual(s.only('state'), []);
+});
+
+test('starting twice does not open two sessions', () => {
+  const s = setup();
+  s.dictation.start();
+  s.dictation.start();
+  assert.equal(s.Rec.made.length, 1);
+});
+
+test('a start the browser refuses is retried, then given up on', () => {
+  const s = setup();
+  s.Rec.throwOnStart = true;
+  s.dictation.start();
+  s.clock.advance(250);
+  s.Rec.throwOnStart = false;
+  s.clock.advance(250);
+  assert.ok(s.Rec.last().started);
+  assert.deepEqual(s.errors(), []);
+  assert.deepEqual(s.only('state'), [[true]]);
+
+  const never = setup();
+  never.Rec.throwOnStart = true;
+  never.dictation.start();
+  never.clock.advance(5000);
+  assert.deepEqual(never.errors(), ['unstable']);
+  assert.equal(never.clock.pending(), 0);
+});
+
+test('stop leaves no timers behind once the session has closed', () => {
+  const s = setup();
+  s.Rec.finalizeOnStop = true;
+  s.dictation.start();
+  s.Rec.last().say('x');
+  s.dictation.stop();
+  assert.equal(s.clock.pending(), 0);
+});

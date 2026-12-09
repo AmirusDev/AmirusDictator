@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<title>Text boxes for the extension tests</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; max-width: 640px; }
+  input, textarea, [contenteditable] { display: block; width: 100%; margin: 6px 0 18px; padding: 8px; font: inherit; border: 1px solid #999; border-radius: 6px; }
+  [contenteditable] { min-height: 80px; }
+  iframe { width: 100%; height: 120px; border: 1px solid #999; }
+</style>
+</head>
+<body>
+<h1>Text boxes</h1>
+<label>One line <input id="line" type="text"></label>
+<label>Password <input id="secret" type="password"></label>
+<label>Many lines <textarea id="area" rows="4"></textarea></label>
+<p id="richLabel">Rich text</p>
+<div id="rich" contenteditable="true" aria-labelledby="richLabel"></div>
+<iframe id="frame" src="frame.html" title="A text box in a frame"></iframe>
+<p><button id="plain" type="button">Not a text box</button></p>
+</body>
+</html>

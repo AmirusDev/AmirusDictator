@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Privacy · Amirus Dictator</title>
+<meta name="description" content="What Amirus Dictator does with your voice and your text: the web app, the Chrome extension, the Windows helper and the Android app.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f4f3">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="fonts/anek-bangla-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="core/tokens.css">
+<link rel="stylesheet" href="page.css">
+<script src="boot.js"></script>
+</head>
+<body>
+<main class="page">
+  <a class="home" href="./"><img src="icons/favicon.svg" alt="">Amirus Dictator</a>
+
+  <h1>Privacy</h1>
+  <p class="lede">Last updated 9 December 2026. This page covers the web app, the Chrome extension, the Windows helper and the Android app.</p>
+
+  <div class="summary">
+    <p><b>The short version.</b> Amirus Dictator has no servers, no accounts, no ads and no analytics. Nobody behind this project ever receives your voice or your text. The one thing that leaves your device is the audio your browser or phone sends to its own speech service to turn it into words.</p>
+  </div>
+
+  <h2>Your voice</h2>
+  <p>Amirus Dictator does not do the speech recognition itself. It asks the speech service that is built into your browser or device, and that service receives the audio while the mic is on:</p>
+  <ul>
+    <li><b>Chrome</b> (the web app and the extension): Google’s speech service.</li>
+    <li><b>Microsoft Edge</b> (the web app and the extension): Microsoft’s speech service.</li>
+    <li><b>Safari on iPhone, iPad and Mac:</b> Apple’s speech service.</li>
+    <li><b>The Android app:</b> the speech service installed on your phone, normally Google’s.</li>
+  </ul>
+  <p>Those companies handle the audio under their own privacy policies. The mic is on only between the moment you start dictation and the moment you stop it, and the page shows clearly when it is on. Nothing is recorded or kept by Amirus Dictator.</p>
+
+  <h2>Your text and settings</h2>
+  <p>The text you dictate and your settings are saved in your browser’s storage on your own device, so they are still there the next time you open the page. They are not uploaded anywhere. <b>Clear</b> removes the text; clearing the site’s data in your browser removes everything.</p>
+  <p>Copy, Share and Save do what they say and nothing more: they hand your text to the clipboard, to the app you pick, or to a file you download.</p>
+
+  <h2>The Chrome extension</h2>
+  <ul>
+    <li>It does nothing on a page until you start dictation there, with its button or its shortcut.</li>
+    <li>While you dictate, it reads the text right before and after the cursor in the box you are typing into. It uses that only to decide spacing and capital letters, on your device.</li>
+    <li>It does not read the rest of the page, your history or your tabs, and it sends nothing anywhere. It has no server to send to.</li>
+    <li>Your settings are kept in the extension’s own storage in your browser.</li>
+    <li>The optional “Allow on all websites” permission lets it follow you from tab to tab while it is listening, and reach text boxes that a page shows from another site. Even then it does nothing on a page until dictation is on there. The permission is off unless you turn it on, and you can turn it off again at any time.</li>
+  </ul>
+
+  <h2>The Windows helper</h2>
+  <ul>
+    <li>It is a small program on your computer that types the text it is given into the app that has the cursor.</li>
+    <li>It listens only on your own computer (<code>127.0.0.1</code>, port 48219). Other computers cannot reach it, and it accepts requests only from the Amirus Dictator page.</li>
+    <li>It makes no internet connections of its own. It opens the Amirus Dictator page in your browser for its mic window.</li>
+    <li>It starts with Windows only if you tick that option in its tray menu.</li>
+  </ul>
+
+  <h2>The Android app</h2>
+  <ul>
+    <li>It has no internet permission at all. Audio goes only to the speech service on your phone.</li>
+    <li>The microphone permission is used only while you dictate.</li>
+    <li>The floating mic uses Android’s accessibility service so it can put your words into the box you are typing in. It is not used to collect what is on your screen, and nothing leaves the phone.</li>
+  </ul>
+
+  <h2>Where the page comes from</h2>
+  <p>The web app is a set of static files served by GitHub Pages. Like any web host, GitHub sees the address your request comes from; see GitHub’s privacy statement for what it does with that. The page loads nothing from any other company: no fonts, scripts, trackers or cookies.</p>
+
+  <h2>Questions</h2>
+  <p>All of the source code is public. Read it or ask a question at <a href="https://github.com/AmirusDev/AmirusDictator" rel="noopener">github.com/AmirusDev/AmirusDictator</a>.</p>
+
+  <footer><a href="./">Back to Amirus Dictator</a></footer>
+</main>
+</body>
+</html>
