@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Amirus Dictator settings</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="core/tokens.css">
+<link rel="stylesheet" href="pages.css">
+<script src="theme.js"></script>
+<!-- The practice box is typed into by the same script that types into web pages. -->
+<script defer src="core/text.js"></script>
+<script defer src="shared.js"></script>
+<script defer src="content.js"></script>
+<script defer src="options.js"></script>
+</head>
+<body>
+<main class="page">
+  <header class="head">
+    <img src="icons/icon-128.png" alt="" width="56" height="56">
+    <div>
+      <h1>Amirus Dictator</h1>
+      <p class="lede">Speak Bengali or English into any text box, on any website.</p>
+    </div>
+  </header>
+
+  <section class="group" aria-labelledby="gStart">
+    <h2 id="gStart">How to use it</h2>
+    <div class="rows">
+      <div class="row step" id="stepMic">
+        <span class="num" aria-hidden="true">1</span>
+        <span class="row-text"><b>Allow the microphone</b><small id="micNote">Chrome asks once.</small></span>
+        <button class="btn" id="allowMic" type="button" hidden>Allow microphone</button>
+        <button class="btn quiet" id="micSettings" type="button" hidden>Open microphone settings</button>
+        <span class="ok" id="micOk" hidden>Allowed</span>
+      </div>
+      <div class="row step">
+        <span class="num" aria-hidden="true">2</span>
+        <span class="row-text"><b>Click into a text box on any page</b><small>An email, a chat, a search box, a form. Dictation never types into password boxes.</small></span>
+      </div>
+      <div class="row step">
+        <span class="num" aria-hidden="true">3</span>
+        <span class="row-text"><b><span id="useKey">Press <span class="keys" id="keyMic"><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>D</kbd></span> or the</span><span id="useNoKey" hidden>Press the</span> Amirus Dictator button in the toolbar</b>
+          <small>Speak, and press it again to stop. <span id="langHint"><span class="keys" id="keyLang"><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>L</kbd></span> switches between Bengali and English.</span> <span id="noKeyHint" hidden>No keyboard shortcut is set for starting dictation: choose one with Change shortcuts.</span> To keep the button in view, open the puzzle-piece menu in the toolbar and pin Amirus Dictator.</small></span>
+        <button class="btn quiet" id="shortcuts" type="button">Change shortcuts</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gTry">
+    <h2 id="gTry">Try it here</h2>
+    <div class="rows pad">
+      <textarea class="field try" id="tryBox" spellcheck="false" aria-labelledby="gTry" placeholder="Press Start and say something…"></textarea>
+      <p class="actions"><button class="btn" id="tryToggle" type="button">Start dictation</button><span class="note" id="tryNote" role="status"></span></p>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gListen">
+    <h2 id="gListen">Dictation</h2>
+    <div class="rows">
+      <div class="row"><span class="row-text" id="langLabel"><b>Language</b></span>
+        <div class="seg instant" id="lang" role="radiogroup" aria-labelledby="langLabel">
+          <label><input type="radio" name="lang" value="bn" data-key="lang"><span lang="bn">বাংলা</span></label>
+          <label><input type="radio" name="lang" value="en" data-key="lang"><span>English</span></label>
+        </div>
+      </div>
+      <label class="row"><span class="row-text"><b>Bengali accent</b></span>
+        <select data-key="bnLocale"><option value="bn-BD">Bangladesh</option><option value="bn-IN">India</option></select></label>
+      <label class="row"><span class="row-text"><b>English accent</b></span>
+        <select data-key="enLocale"><option value="en-US">US</option><option value="en-GB">UK</option><option value="en-IN">India</option></select></label>
+      <label class="row"><span class="row-text"><b>Keep listening</b><small>Stay on through pauses until you stop it</small></span><input class="sw" type="checkbox" role="switch" data-key="keepListening"></label>
+      <label class="row"><span class="row-text"><b>Allow on all websites</b><small id="followNote">Off: the extension can only touch the page you start dictation on, and dictation stops when you switch tabs.</small></span><input class="sw" type="checkbox" role="switch" id="follow"></label>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gClean">
+    <h2 id="gClean">Text clean-up</h2>
+    <div class="rows">
+      <label class="row"><span class="row-text"><b>Auto-correct</b><small>Fix spacing and punctuation as you speak</small></span><input class="sw" type="checkbox" role="switch" data-key="autocorrect"></label>
+      <label class="row sub"><span class="row-text"><b>Capitalize English</b><small>Sentence starts and the word “I”</small></span><input class="sw" type="checkbox" role="switch" data-key="capitalize" data-needs="autocorrect"></label>
+      <label class="row sub"><span class="row-text"><b>Use <span lang="bn">দাঁড়ি (।)</span> in Bengali</b><small>Turn a sentence-ending “.” into “।”</small></span><input class="sw" type="checkbox" role="switch" data-key="dari" data-needs="autocorrect"></label>
+      <label class="row"><span class="row-text"><b>Spoken punctuation</b><small>Say <span lang="bn">“দাঁড়ি”, “কমা”, “নতুন লাইন”</span>, “comma”…</small></span><input class="sw" type="checkbox" role="switch" data-key="commands"></label>
+      <label class="row"><span class="row-text"><b>Auto punctuation</b><small>Ends each pause with <span lang="bn">।</span> . or ? and adds commas before <span lang="bn">কিন্তু, তবে, কারণ</span>, but</small></span><input class="sw" type="checkbox" role="switch" data-key="autoPunct"></label>
+      <label class="row"><span class="row-text"><b>Numbers</b><small>Which digits to write</small></span>
+        <select data-key="digits"><option value="keep">As recognized</option><option value="bn">০১২ in Bengali mode</option><option value="en">Always 012</option></select></label>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gFix">
+    <h2 id="gFix">My corrections</h2>
+    <div class="rows pad">
+      <p class="note" id="fixHelp">One per line: <kbd>heard = wanted</kbd>. Fixes words the recognizer keeps getting wrong.</p>
+      <textarea class="field" data-key="replacements" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="My corrections" aria-describedby="fixHelp" placeholder="আমিরুস = আমিরুছ&#10;whats app = WhatsApp"></textarea>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="gHelp">
+    <h2 id="gHelp">Reference</h2>
+    <details class="fold">
+      <summary>Spoken punctuation</summary>
+      <table>
+        <tr><th scope="row"><span lang="bn">দাঁড়ি</span></th><td><span lang="bn">।</span></td></tr>
+        <tr><th scope="row"><span lang="bn">কমা</span> · comma</th><td>,</td></tr>
+        <tr><th scope="row"><span lang="bn">প্রশ্নবোধক চিহ্ন</span> · question mark</th><td>?</td></tr>
+        <tr><th scope="row"><span lang="bn">বিস্ময় চিহ্ন</span> · exclamation mark</th><td>!</td></tr>
+        <tr><th scope="row">full stop</th><td>.</td></tr>
+        <tr><th scope="row"><span lang="bn">কোলন · সেমিকোলন</span> · colon · semicolon</th><td>: ;</td></tr>
+        <tr><th scope="row"><span lang="bn">নতুন লাইন</span> · new line</th><td>line break</td></tr>
+        <tr><th scope="row"><span lang="bn">নতুন প্যারাগ্রাফ</span> · new paragraph</th><td>blank line</td></tr>
+      </table>
+    </details>
+    <details class="fold">
+      <summary>Where it works</summary>
+      <div class="rows pad flat">
+        <p class="note">Any ordinary text box: emails, chats, forms, search boxes, comment boxes and most online editors. You can also right-click a text box and choose <b>Dictate here with Amirus Dictator</b>.</p>
+        <p class="note">It cannot type on Chrome’s own pages (such as the New Tab page and the Chrome Web Store), in PDFs, or in editors that draw their own text instead of using a text box, such as Google Docs. For those, dictate on the <a href="https://amirusdev.github.io/AmirusDictator/" target="_blank" rel="noopener">Amirus Dictator page</a> and paste.</p>
+        <p class="note">Speech recognition comes from the browser. It works in Google Chrome. Microsoft Edge has a speech service of its own, which fails in some versions of Edge. Brave, Opera and Vivaldi do not include one.</p>
+      </div>
+    </details>
+  </section>
+
+  <footer class="about">
+    <p><b>Amirus Dictator</b> <span id="version"></span>. Free. No account, no ads, no tracking.</p>
+    <p>Your voice is turned into text by your browser’s speech service (Google in Chrome, Microsoft in Edge) while dictation is on. The extension itself sends nothing anywhere, and your settings stay in this browser.</p>
+    <p class="links"><a href="https://amirusdev.github.io/AmirusDictator/" target="_blank" rel="noopener">Web app</a><a href="https://amirusdev.github.io/AmirusDictator/privacy.html" target="_blank" rel="noopener">Privacy</a><a href="https://github.com/AmirusDev/AmirusDictator" target="_blank" rel="noopener">Source code</a></p>
+  </footer>
+</main>
+</body>
+</html>
