@@ -1,5 +1,8 @@
 .claude/
 .impeccable/
+node_modules/
+dist/
+test-results/
 android/build/
 android/release.keystore
 android/keystore.pass

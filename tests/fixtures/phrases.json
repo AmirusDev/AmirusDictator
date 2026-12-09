@@ -1,0 +1,440 @@
+[
+  {
+    "name": "bn: plain sentence gets a dari",
+    "raw": "আমি ভাত খাই",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি ভাত খাই।"
+  },
+  {
+    "name": "bn: question word gets a question mark",
+    "raw": "তুমি কেমন আছো",
+    "before": "",
+    "lang": "bn",
+    "want": "তুমি কেমন আছো?"
+  },
+  {
+    "name": "bn: question word inside a longer word is not a question",
+    "raw": "আমি কেনাকাটা করি",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি কেনাকাটা করি।"
+  },
+  {
+    "name": "bn: spoken comma",
+    "raw": "আমি ভালো আছি কমা তুমি কেমন আছো",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি ভালো আছি, তুমি কেমন আছো?"
+  },
+  {
+    "name": "bn: spoken dari, then more text",
+    "raw": "আমি যাব দাঁড়ি তুমি থাকো",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি যাব। তুমি থাকো।"
+  },
+  {
+    "name": "bn: alternate spelling of dari",
+    "raw": "আমি যাব দাড়ি",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি যাব।"
+  },
+  {
+    "name": "bn: new line command",
+    "raw": "প্রথম লাইন নতুন লাইন দ্বিতীয় লাইন",
+    "before": "",
+    "lang": "bn",
+    "want": "প্রথম লাইন\nদ্বিতীয় লাইন।"
+  },
+  {
+    "name": "bn: new paragraph command",
+    "raw": "প্রথম অংশ নতুন প্যারাগ্রাফ দ্বিতীয় অংশ",
+    "before": "",
+    "lang": "bn",
+    "want": "প্রথম অংশ\n\nদ্বিতীয় অংশ।"
+  },
+  {
+    "name": "bn: question mark command",
+    "raw": "তুমি কি আসবে প্রশ্নবোধক চিহ্ন",
+    "before": "",
+    "lang": "bn",
+    "want": "তুমি কি আসবে?"
+  },
+  {
+    "name": "bn: exclamation command",
+    "raw": "কী সুন্দর বিস্ময় চিহ্ন",
+    "before": "",
+    "lang": "bn",
+    "want": "কী সুন্দর!"
+  },
+  {
+    "name": "bn: comma before kintu",
+    "raw": "আমি যেতে চাই কিন্তু সময় নেই",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি যেতে চাই, কিন্তু সময় নেই।"
+  },
+  {
+    "name": "bn: comma before tobe and karon",
+    "raw": "সে আসবে তবে দেরি হবে কারণ বৃষ্টি হচ্ছে",
+    "before": "",
+    "lang": "bn",
+    "want": "সে আসবে, তবে দেরি হবে, কারণ বৃষ্টি হচ্ছে।"
+  },
+  {
+    "name": "bn: no second comma when one is already there",
+    "raw": "আমি যেতে চাই, কিন্তু সময় নেই",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি যেতে চাই, কিন্তু সময় নেই।"
+  },
+  {
+    "name": "bn: latin full stop after Bengali becomes a dari",
+    "raw": "আমি ভাত খাই.",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি ভাত খাই।"
+  },
+  {
+    "name": "bn: dari off keeps the full stop",
+    "raw": "আমি ভাত খাই",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "dari": false
+    },
+    "want": "আমি ভাত খাই."
+  },
+  {
+    "name": "bn: digits to Bengali",
+    "raw": "আমার 25 টাকা আছে",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "digits": "bn"
+    },
+    "want": "আমার ২৫ টাকা আছে।"
+  },
+  {
+    "name": "bn: digits to Latin",
+    "raw": "আমার ২৫ টাকা আছে",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "digits": "en"
+    },
+    "want": "আমার 25 টাকা আছে।"
+  },
+  {
+    "name": "bn: digits kept as recognized",
+    "raw": "আমার 25 টাকা আছে",
+    "before": "",
+    "lang": "bn",
+    "want": "আমার 25 টাকা আছে।"
+  },
+  {
+    "name": "bn: follows earlier text with a space",
+    "raw": "তুমি কোথায়",
+    "before": "আমি এখানে।",
+    "lang": "bn",
+    "want": " তুমি কোথায়?"
+  },
+  {
+    "name": "bn: no extra space after a line break",
+    "raw": "তুমি কোথায়",
+    "before": "আমি এখানে।\n",
+    "lang": "bn",
+    "want": "তুমি কোথায়?"
+  },
+  {
+    "name": "bn: a correction rule",
+    "raw": "আমিরুস ভালো আছে",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "replacements": "আমিরুস = আমিরুছ"
+    },
+    "want": "আমিরুছ ভালো আছে।"
+  },
+  {
+    "name": "bn: auto punctuation off",
+    "raw": "আমি ভাত খাই",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "আমি ভাত খাই"
+  },
+  {
+    "name": "bn: commands off leaves the words",
+    "raw": "আমি যাব দাঁড়ি",
+    "before": "",
+    "lang": "bn",
+    "settings": {
+      "commands": false
+    },
+    "want": "আমি যাব দাঁড়ি।"
+  },
+  {
+    "name": "bn: command word inside another word is left alone",
+    "raw": "কমান্ড দাও",
+    "before": "",
+    "lang": "bn",
+    "want": "কমান্ড দাও।"
+  },
+  {
+    "name": "bn: semicolon and colon commands",
+    "raw": "তালিকা কোলন আম সেমিকোলন জাম",
+    "before": "",
+    "lang": "bn",
+    "want": "তালিকা: আম; জাম।"
+  },
+  {
+    "name": "bn: mixed English word",
+    "raw": "আমি WhatsApp ব্যবহার করি",
+    "before": "",
+    "lang": "bn",
+    "want": "আমি WhatsApp ব্যবহার করি।"
+  },
+  {
+    "name": "bn: Bengali number with a comma keeps its shape",
+    "raw": "দাম ১,০০০ টাকা",
+    "before": "",
+    "lang": "bn",
+    "want": "দাম ১,০০০ টাকা।",
+    "java": false,
+    "legacy": false
+  },
+  {
+    "name": "en: sentence start is capitalized and closed",
+    "raw": "hello world",
+    "before": "",
+    "lang": "en",
+    "want": "Hello world."
+  },
+  {
+    "name": "en: question",
+    "raw": "how are you",
+    "before": "",
+    "lang": "en",
+    "want": "How are you?"
+  },
+  {
+    "name": "en: not a question when the word is not first",
+    "raw": "tell me how",
+    "before": "",
+    "lang": "en",
+    "want": "Tell me how."
+  },
+  {
+    "name": "en: continues a sentence in lower case",
+    "raw": "and then we left",
+    "before": "We ate",
+    "lang": "en",
+    "want": " and then we left."
+  },
+  {
+    "name": "en: capital after a finished sentence",
+    "raw": "and then we left",
+    "before": "We ate.",
+    "lang": "en",
+    "want": " And then we left."
+  },
+  {
+    "name": "en: the word i",
+    "raw": "i think i can",
+    "before": "Well,",
+    "lang": "en",
+    "want": " I think I can."
+  },
+  {
+    "name": "en: spoken punctuation",
+    "raw": "hello comma world full stop how are you question mark",
+    "before": "",
+    "lang": "en",
+    "want": "Hello, world. How are you?"
+  },
+  {
+    "name": "en: new line capitalizes the next word",
+    "raw": "first line new line second line",
+    "before": "",
+    "lang": "en",
+    "want": "First line\nSecond line."
+  },
+  {
+    "name": "en: new paragraph",
+    "raw": "first new paragraph second",
+    "before": "",
+    "lang": "en",
+    "want": "First\n\nSecond."
+  },
+  {
+    "name": "en: comma before but",
+    "raw": "i tried but it failed",
+    "before": "",
+    "lang": "en",
+    "want": "I tried, but it failed."
+  },
+  {
+    "name": "en: exclamation",
+    "raw": "watch out exclamation mark",
+    "before": "",
+    "lang": "en",
+    "want": "Watch out!"
+  },
+  {
+    "name": "en: capitalize off",
+    "raw": "hello world",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "capitalize": false
+    },
+    "want": "hello world."
+  },
+  {
+    "name": "en: autocorrect off keeps spacing and case",
+    "raw": "hello   world",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "autocorrect": false
+    },
+    "want": "hello   world."
+  },
+  {
+    "name": "en: correction rule with two words",
+    "raw": "send it on whats app",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "whats app = WhatsApp"
+    },
+    "want": "Send it on WhatsApp."
+  },
+  {
+    "name": "en: several correction rules",
+    "raw": "open git hub and you tube",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "git hub = GitHub\nyou tube = YouTube\n# not a rule\n= broken"
+    },
+    "want": "Open GitHub and YouTube."
+  },
+  {
+    "name": "en: correction does not touch part of a word",
+    "raw": "the category is cat",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "cat = dog"
+    },
+    "want": "The category is dog."
+  },
+  {
+    "name": "en: numbers keep their comma",
+    "raw": "it costs 1,000 dollars",
+    "before": "",
+    "lang": "en",
+    "want": "It costs 1,000 dollars."
+  },
+  {
+    "name": "en: digits to Bengali only applies in Bengali mode",
+    "raw": "i have 25 apples",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "digits": "bn"
+    },
+    "want": "I have 25 apples."
+  },
+  {
+    "name": "en: already ends with punctuation",
+    "raw": "is it done?",
+    "before": "",
+    "lang": "en",
+    "want": "Is it done?"
+  },
+  {
+    "name": "en: text before ends with a space",
+    "raw": "next part",
+    "before": "First part. ",
+    "lang": "en",
+    "want": "Next part."
+  },
+  {
+    "name": "en: comma command at the very start attaches to the text before",
+    "raw": "comma and more",
+    "before": "Hello",
+    "lang": "en",
+    "want": ", and more."
+  },
+  {
+    "name": "en: everything off",
+    "raw": "hello comma world",
+    "before": "x",
+    "lang": "en",
+    "settings": {
+      "autocorrect": false,
+      "commands": false,
+      "autoPunct": false
+    },
+    "want": " hello comma world"
+  },
+  {
+    "name": "en: upper-case command words",
+    "raw": "Hello Comma world New Line bye",
+    "before": "",
+    "lang": "en",
+    "want": "Hello, world\nBye."
+  },
+  {
+    "name": "en: empty phrase",
+    "raw": "   ",
+    "before": "abc",
+    "lang": "en",
+    "want": ""
+  },
+  {
+    "name": "en: correction that removes the whole phrase",
+    "raw": "um",
+    "before": "abc",
+    "lang": "en",
+    "settings": {
+      "replacements": "um = "
+    },
+    "want": "",
+    "legacy": false
+  },
+  {
+    "name": "en: partial phrase gets no closing mark",
+    "raw": "hello there",
+    "before": "",
+    "lang": "en",
+    "partial": true,
+    "want": "Hello there",
+    "java": false
+  },
+  {
+    "name": "en: tail of a question still ends with a question mark",
+    "raw": "today",
+    "before": "How are you",
+    "lang": "en",
+    "whole": "how are you today",
+    "want": " today?",
+    "java": false
+  },
+  {
+    "name": "bn: partial phrase gets no dari",
+    "raw": "আমি আজ",
+    "before": "",
+    "lang": "bn",
+    "partial": true,
+    "want": "আমি আজ",
+    "java": false
+  }
+]
