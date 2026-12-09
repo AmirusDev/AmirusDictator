@@ -1,0 +1,113 @@
+/* Amirus Dictator design tokens: colors, type, shape and motion.
+   Shared by the web app and the Chrome extension's own pages, so both look like one product.
+   The theme is chosen by data-theme on <html> (set before first paint by boot.js / the extension pages). */
+
+/* Anek Bangla (SIL Open Font License, see fonts/OFL.txt) draws Bengali and Latin as one family.
+   font-display: optional means the text never re-flows when the font arrives late; it is used from the next page view. */
+@font-face {
+  font-family: "Anek Bangla";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: optional;
+  src: url(../fonts/anek-bangla-bengali.woff2) format("woff2");
+  unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED,
+    U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1;
+}
+@font-face {
+  font-family: "Anek Bangla";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: optional;
+  src: url(../fonts/anek-bangla-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Anek Bangla";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: optional;
+  src: url(../fonts/anek-bangla-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #f1f4f3;            /* the page */
+  --surface: #ffffff;       /* cards and sheets */
+  --soft: #e6ecea;          /* quiet fills: secondary buttons, the live strip */
+  --soft-hover: #d9e1de;
+  --line: #d3dcd9;          /* hairlines and input borders */
+  --track: #7d8d88;         /* switches that are off, idle status dot */
+  --seg-thumb: #ffffff;     /* the sliding part of a segmented control */
+
+  /* text */
+  --ink: #101d1a;
+  --muted: #4f5f5a;
+
+  /* brand and states */
+  --accent: #0f766e;
+  --accent-hover: #0b5f58;
+  --accent-ink: #ffffff;    /* text on --accent */
+  --accent-soft: #d8efeb;   /* tinted fill behind accent-colored content */
+  --rec: #c4301c;           /* recording */
+  --rec-ink: #ffffff;
+  --warn-bg: #fdf0d9;
+  --warn-ink: #5a3700;
+  --warn-line: #efd3a0;
+  --select: #bfe6e0;        /* text selection */
+  --scrim: rgb(10 18 16 / .48);
+
+  --shadow-card: 0 1px 2px rgb(16 29 26 / .05), 0 12px 32px -18px rgb(16 29 26 / .22);
+  --shadow-pop: 0 24px 64px -16px rgb(8 20 17 / .38), 0 2px 6px rgb(8 20 17 / .08);
+
+  /* shape */
+  --r-s: 10px;
+  --r-m: 14px;
+  --r-l: 22px;
+  --r-pill: 999px;
+
+  /* type */
+  --font: "Anek Bangla", "Noto Sans Bengali", "Nirmala UI", "Kohinoor Bangla", "Bangla Sangam MN", "Segoe UI",
+    system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --ui: 16px;
+  --small: 13.5px;
+
+  /* motion */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0b100f;
+  --surface: #131a18;
+  --soft: #1d2725;
+  --soft-hover: #27332f;
+  --line: #2b3734;
+  --track: #6a7a75;
+  --seg-thumb: #35443f;
+
+  --ink: #e7efec;
+  --muted: #98a7a2;
+
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-ink: #04211d;
+  --accent-soft: #113833;
+  --rec: #ff7a6b;
+  --rec-ink: #2b0a05;
+  --warn-bg: #33270f;
+  --warn-ink: #ffd699;
+  --warn-line: #5a451c;
+  --select: #17524b;
+  --scrim: rgb(0 0 0 / .6);
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / .4), 0 12px 32px -18px rgb(0 0 0 / .7);
+  --shadow-pop: 0 24px 64px -16px rgb(0 0 0 / .7), 0 2px 6px rgb(0 0 0 / .4);
+}
