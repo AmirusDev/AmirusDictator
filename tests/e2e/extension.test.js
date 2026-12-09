@@ -93,6 +93,12 @@ test('words go in at the cursor, replacing a selection', { skip }, async t => {
   await page.locator('#area').evaluate(el => el.setSelectionRange(12, 17));   // "WRONG" is selected
   await ext.speech('say', 'thank you for the letter');
   await becomes(() => value(page, '#area'), 'Dear Rahim, thank you for the letter. Yours');
+
+  // Straight in front of a word: the new words are kept apart from it.
+  await page.locator('#area').fill('Dear Rahim, Yours');
+  await page.locator('#area').evaluate(el => el.setSelectionRange(12, 12));
+  await ext.speech('say', 'thank you');
+  await becomes(() => value(page, '#area'), 'Dear Rahim, thank you. Yours');
 });
 
 test('every kind of text box: one line, many lines, rich text, a frame', { skip }, async t => {
@@ -104,8 +110,8 @@ test('every kind of text box: one line, many lines, rich text, a frame', { skip 
   await page.click('#rich');
   await ext.speech('say', 'প্রথম লাইন নতুন লাইন দ্বিতীয় লাইন');
   await ext.speech('say', 'নতুন প্যারাগ্রাফ তৃতীয়');
-  await becomes(() => page.locator('#rich').innerText(), 'প্রথম লাইন\nদ্বিতীয় লাইন।\nতৃতীয়।');
-  assert.equal(await page.locator('#rich div, #rich p').count(), 1, 'a new paragraph is a real paragraph, as if Enter was pressed');
+  await becomes(() => page.locator('#rich').innerText(), 'প্রথম লাইন\nদ্বিতীয় লাইন।\n\nতৃতীয়।');
+  assert.equal(await page.locator('#rich div, #rich p').count(), 0, 'a new paragraph is an empty line, not what the Enter key makes: Enter sends in chat boxes');
 
   const inner = page.frameLocator('#frame').locator('#inner');
   await inner.click();
@@ -116,6 +122,83 @@ test('every kind of text box: one line, many lines, rich text, a frame', { skip 
   await ext.speech('say', 'আবার বাইরে');
   await becomes(() => value(page, '#area'), 'আবার বাইরে।');
   assert.equal(await value(page, '#line'), 'এক লাইন।', 'earlier boxes are left alone');
+});
+
+test('rich text hears about each piece before it is typed, and is never given a key or a new paragraph', { skip }, async t => {
+  const { ext, page } = await start(t, { page: 'editors.html' });
+  await dictateInto(ext, page, '#recorder');
+  await ext.speech('say', 'এক নতুন লাইন দুই');
+  await becomes(() => page.locator('#recorder').innerText(), 'এক\nদুই।');
+  assert.deepEqual(await page.evaluate(() => window.heard), [
+    'beforeinput insertText "এক" can be taken over', 'textInput "এক"', 'input insertText "এক" by the browser',
+    'beforeinput insertLineBreak can be taken over', 'input insertLineBreak by the browser',
+    'beforeinput insertText "দুই।" can be taken over', 'textInput "দুই।"', 'input insertText "দুই।" by the browser',
+  ]);
+  await page.evaluate(() => { window.heard.length = 0; });
+  await ext.speech('say', 'নতুন প্যারাগ্রাফ তিন');
+  await becomes(() => page.locator('#recorder').innerText(), 'এক\nদুই।\n\nতিন।');
+  assert.deepEqual(await page.evaluate(() => window.heard.filter(note => !/insertText/.test(note) && !/^textInput/.test(note))), [
+    'beforeinput insertLineBreak can be taken over', 'input insertLineBreak by the browser',
+    'beforeinput insertLineBreak can be taken over', 'input insertLineBreak by the browser',
+  ]);
+});
+
+/* The editors of large sites keep the text themselves. editors.js has a small stand-in for each way they follow
+   typing; tests/editors/ runs the same against the real ones. */
+for (const [id, kind] of [
+  ['model', 'takes typing over before it happens (Lexical, Slate, CKEditor)'],
+  ['keys', 'takes line breaks from the keyboard (ProseMirror)'],
+  ['react', 'hears about text the way React does (Draft.js)'],
+]) {
+  test(`an editor that ${kind} gets the words and the line breaks, and nothing is sent`, { skip }, async t => {
+    const { ext, page, problems } = await start(t, { page: 'editors.html' });
+    await dictateInto(ext, page, '#' + id);
+    const editor = () => page.evaluate(which => {
+      const e = window.editors[which];
+      return { text: e.text, sent: e.sent.length, brokenInto: e.broken, enterKey: e.keys.includes('Enter') };
+    }, id);
+    const text = 'আমি ভাত খাই। প্রথম লাইন\nদ্বিতীয় লাইন।\n\nধন্যবাদ।';
+    await ext.speech('say', 'আমি ভাত খাই');
+    await ext.speech('say', 'প্রথম লাইন নতুন লাইন দ্বিতীয় লাইন');
+    await ext.speech('say', 'নতুন প্যারাগ্রাফ');
+    await ext.speech('say', 'ধন্যবাদ');
+    await becomes(editor, { text, sent: 0, brokenInto: 0, enterKey: false });
+    await becomes(() => page.locator('#' + id).innerText(), text, 'the page shows what the editor holds');
+    assert.deepEqual(problems, []);
+  });
+}
+
+test('where an editor has no line breaks, a space keeps the words apart', { skip }, async t => {
+  const { ext, page } = await start(t, { page: 'editors.html' });
+  await dictateInto(ext, page, '#title');
+  await ext.speech('say', 'এক নতুন লাইন দুই');
+  await ext.speech('say', 'নতুন প্যারাগ্রাফ');
+  await ext.speech('say', 'তিন');
+  await becomes(() => page.evaluate(() => window.editors.title.text), 'এক দুই। তিন।');
+  assert.equal(await page.evaluate(() => window.editors.title.sent.length), 0);
+});
+
+test('a chat box where Enter sends: new lines and paragraphs never send the message', { skip }, async t => {
+  const { ext, page } = await start(t, { page: 'editors.html' });
+  await dictateInto(ext, page, '#chat');
+  await ext.speech('say', 'হ্যালো নতুন লাইন কেমন আছো');
+  await ext.speech('say', 'নতুন প্যারাগ্রাফ');
+  await ext.speech('say', 'ধন্যবাদ');
+  await becomes(() => page.locator('#chat').innerText(), 'হ্যালো\nকেমন আছো?\n\nধন্যবাদ।');
+  assert.deepEqual(await page.evaluate(() => window.editors.chat), { sent: [], keys: [] }, 'a plain text box is not sent keys at all');
+});
+
+test('an editor that keeps every line in a block of its own (CodeMirror) gets one new block for a new line', { skip }, async t => {
+  const { ext, page } = await start(t, { page: 'editors.html' });
+  await dictateInto(ext, page, '#lines');
+  const text = () => page.evaluate(() => window.editors.lines.text);
+  await ext.speech('say', 'প্রথম লাইন নতুন লাইন');
+  await becomes(text, 'প্রথম লাইন\n', 'one new line, and nothing left behind the cursor');
+  await ext.speech('say', 'দ্বিতীয় লাইন');
+  await ext.speech('say', 'নতুন প্যারাগ্রাফ');
+  await ext.speech('say', 'ধন্যবাদ');
+  await becomes(text, 'প্রথম লাইন\nদ্বিতীয় লাইন।\n\nধন্যবাদ।');
+  assert.deepEqual(await page.evaluate(() => [window.editors.lines.sent, window.editors.lines.keys]), [[], []], 'it is not sent keys at all');
 });
 
 test('a frame that appears after dictation started is reached too', { skip }, async t => {
@@ -436,7 +519,6 @@ test('Chrome lets its own recognizer start in the hidden page of the extension',
   const { ext, page } = await start(t, { recognizer: 'real' });
   await page.click('#area');
   await ext.pressButton(page);
-  const told = async () => { const bar = await ext.bar(page); return bar && bar.shown && bar.note !== 'Starting…' ? bar.note : ''; };
-  await holds(told, 'the bar says how it went');
-  assert.match(await told(), /^(?:Listening…|No microphone found\.|The speech service could not be reached\.)/);
+  const told = async () => { const bar = await ext.bar(page); return bar && bar.shown ? bar.note : ''; };
+  await matches(told, /^(?:Listening…|No microphone found\.|The speech service could not be reached\.)/, 'the bar says how far Chrome let it get');
 });

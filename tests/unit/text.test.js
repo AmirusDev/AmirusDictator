@@ -110,6 +110,20 @@ test('a phrase is processed in the language it was spoken in, whatever is select
   assert.equal(T.processPhrase('ok', '', { settings, lang: 'en' }), 'Ok.');
 });
 
+test('into the middle of a text: the new words are kept apart from the word behind the cursor', () => {
+  const settings = settingsFor();
+  const say = (raw, before, after, more) => T.processPhrase(raw, before, Object.assign({ settings, lang: 'en', after }, more));
+  assert.equal(say('thank you', 'Dear Rahim, ', 'Yours'), 'thank you. ');
+  assert.equal(say('thank you', 'Dear Rahim, ', ' Yours'), 'thank you.', 'a space is there already');
+  assert.equal(say('thank you', 'Dear Rahim, ', '\nYours'), 'thank you.', 'the line ends here');
+  assert.equal(say('thank you', 'Dear Rahim, ', ''), 'thank you.', 'nothing follows');
+  assert.equal(say('thank you', '(he said ', ')'), 'thank you.', 'closing punctuation stays attached');
+  assert.equal(say('new line', 'one', 'two'), '\n', 'a line break needs no space');
+  assert.equal(say('thank', 'Dear Rahim, ', 'Yours', { partial: true }), 'thank', 'live typing is still in the middle of the phrase');
+  assert.equal(T.processPhrase('আমি', '', { settings, lang: 'bn', after: 'ভাত' }), 'আমি। ');
+  assert.equal(T.processPhrase('thank you', '', { settings: settingsFor({ autocorrect: false }), lang: 'en', after: 'Yours' }), 'thank you.', 'not with clean-up switched off');
+});
+
 test('two-word commands are known to live typing by their first word', () => {
   for (const w of ['নতুন', 'new', 'full', 'question', 'exclamation', 'প্রশ্নবোধক']) assert.ok(T.CMD_FIRST.has(w), w);
   assert.ok(!T.CMD_FIRST.has('comma'));

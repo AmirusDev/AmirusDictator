@@ -48,3 +48,23 @@ jobs:
       - run: npm run test:e2e
         env:
           BROWSER: ${{ matrix.browser }}
+
+  editors:
+    # The extension in the rich-text editors that large sites are built on (Quill, Lexical, ProseMirror …). They
+    # are installed from npm into tests/editors/, at the versions in the lockfile there.
+    name: Extension in real editors (chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/editors/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix tests/editors --no-audit --no-fund --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:editors

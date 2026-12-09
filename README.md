@@ -54,8 +54,17 @@ bar shows what it hears; the words go in at the cursor. Press the shortcut again
 switches language. You can also right-click a text box and choose **Dictate here with Amirus Dictator**.
 
 It works in ordinary text boxes, text areas and rich-text editors (the `contenteditable` kind that most mail and
-chat sites use). It cannot type on Chrome’s own pages, in PDFs, or in editors that draw their own text, such as
-Google Docs.
+chat sites use). Large sites build their text boxes on editors that keep the text themselves, so the extension
+types the way a keyboard does: it announces each piece first, and the editor writes it itself if it wants to. It
+is tested against Quill, Lexical, ProseMirror, Tiptap, Draft.js, Slate, CKEditor 5, TinyMCE, Trix and CodeMirror
+(`npm run test:editors`). The tests run those editors, not the sites built on them, so try the sites you care
+about.
+
+**It never presses Enter.** In chat boxes Enter sends the message, so “new line” goes in as a line break, the
+one `Shift` `Enter` makes, and “new paragraph” as two of them, which leaves an empty line. In a box that holds a
+single line, such as a title, a space goes in instead.
+
+It cannot type on Chrome’s own pages, in PDFs, or in editors that draw their own text, such as Google Docs.
 
 **What it asks for, and why**
 
@@ -131,6 +140,7 @@ npm test
 | `npm run lint` | ESLint |
 | `npm run test:unit` | Text clean-up, speech engine, helper protocol, and checks of the site and the extension package |
 | `npm run test:e2e` | The app and the extension in a real browser (`BROWSER=webkit` for Safari’s engine) |
+| `npm run test:editors` | The extension in the editors that large sites are built on. Installs them into `tests/editors/` first; not part of `npm test` |
 | `npm run build:extension` | Builds `dist/extension/` and `AmirusDictatorExtension.zip` |
 | `npm run icons` | Redraws the icons in `icons/` and `extension/icons/` |
 
@@ -152,6 +162,7 @@ extension/                      the Chrome extension’s own files
 scripts/                        local server, extension build, icon drawing
 tests/unit/                     node:test, no browser
 tests/e2e/                      Playwright, with a stand-in for the speech service
+tests/editors/                  the extension in real rich-text editors, which npm installs there
 helper/                         Windows helper (C#, built with helper/build.cmd on Windows)
 android/                        Android app (Java, built with android/build.sh)
 ```
@@ -169,6 +180,12 @@ helper’s protocol, accessibility (axe, WCAG 2.2 AA, keyboard use) and layouts 
 One test runs Chrome’s own recognizer inside the extension, to see that Chrome allows it there. The unit tests
 also run the Android app’s copy of the text clean-up (`TextFix.java`) against the same phrases as the web one,
 when a JDK is installed.
+
+`npm run test:editors` dictates through the extension into ten rich-text editors, each set up as a document and
+again as a chat box where Enter sends. It asks the editor itself what text it holds, checks that nothing was
+sent, and then goes on typing by hand. The editors come from npm at the versions in
+`tests/editors/package-lock.json`; `tests/e2e/pages/editors.js` has a small stand-in for each way they follow
+typing, so the everyday tests cover the same ground without them.
 
 They cannot cover a real microphone, the real speech services, or a real iPhone. Before a release, check by hand:
 

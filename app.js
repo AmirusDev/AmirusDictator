@@ -190,10 +190,8 @@
     if (MINI) return;   // the mic window only types into other apps; it keeps no text of its own
     const ta = els.text, sel = currentSelection();
     const before = ta.value.slice(0, sel.a), after = ta.value.slice(sel.b);
-    let chunk = AmirusText.processPhrase(raw, before, {settings: S, lang: lang});
+    const chunk = AmirusText.processPhrase(raw, before, {settings: S, lang: lang, after: after});
     if (!chunk) return;
-    // Dictating into the middle of a text: keep the new words apart from the word that follows.
-    if (S.autocorrect && /\S$/.test(chunk) && /^[^\s.,;:!?।)\]}]/.test(after)) chunk += ' ';
     pushUndo();
     setText(before + chunk + after, before.length + chunk.length);
     if (!after.trim()) ta.scrollTop = ta.scrollHeight;

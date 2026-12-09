@@ -41,6 +41,7 @@ nothing collected.
 > • Automatic punctuation, spacing and English capitals; Bengali or Latin digits
 > • Your own list of corrections for words the recognizer keeps getting wrong
 > • Works in text boxes, text areas and rich-text editors: mail, chat, forms, comments
+> • Never presses Enter: in a chat box “new line” makes a line break and does not send your message
 > • Right-click a text box and choose “Dictate here with Amirus Dictator”
 >
 > Free. No account, no ads, no tracking. The extension has no server and sends nothing anywhere. Speech is
@@ -79,6 +80,10 @@ typing in.
 What to say if asked about the audio: the extension does not record, store or transmit audio. It calls the
 browser’s built-in Web Speech API; the browser sends the audio to its own speech service under the browser
 vendor’s privacy policy.
+
+What to say if asked about page content: while dictation is on, the extension reads the few words before and
+after the cursor in the text box being typed into, to decide spacing and capital letters. That text is used on
+the spot and is neither stored nor sent anywhere.
 
 **Privacy policy URL:** <https://amirusdev.github.io/AmirusDictator/privacy.html>
 

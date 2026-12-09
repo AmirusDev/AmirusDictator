@@ -2,7 +2,7 @@
 
    It is put into a tab only when the user starts dictation there. In every frame it watches which text box has
    the cursor and types the words it is given; in the top frame it also shows the small mic bar.
-   It reads one thing from the page: the text just in front of the cursor, to get spacing and capitals right.
+   It reads one thing from the page: the text right around the cursor, to get spacing and capitals right.
    The settings page loads this same file for its try-it box. Needs core/text.js and shared.js before it. */
 (function () {
   'use strict';
@@ -74,14 +74,17 @@
   on(window, 'blur', () => setTimeout(() => report(false), 0));   // also when the cursor goes into a frame
   on(window, 'resize', () => { if (bar) bar.place(spot()); });
 
-  /* ---------- the text in front of the cursor ---------- */
+  /* ---------- the text around the cursor ---------- */
   const CONTEXT = 300;
-  const plain = s => s.replace(/[\u200B\uFEFF]/g, '').replace(/\u00A0/g, ' ');   // zero-width marks out, hard spaces to plain ones
-  function fieldContext(el) {
-    let end = null;
-    try { end = el.selectionStart; } catch (err) { /* this kind of input has no cursor position */ }
+  // Marks that editors put in empty lines to hold the cursor come out (not the joiners Bengali spelling uses);
+  // hard spaces become plain ones.
+  const plain = s => s.replace(/[\u200B\u2060\uFEFF]/g, '').replace(/\u00A0/g, ' ');
+  function fieldAround(el) {
+    let start = null, end = null;
+    try { start = el.selectionStart; end = el.selectionEnd; } catch (err) { /* this kind of input has no cursor position */ }
     const value = el.value || '';
-    return plain(typeof end === 'number' ? value.slice(Math.max(0, end - CONTEXT), end) : value.slice(-CONTEXT));
+    if (typeof start !== 'number' || typeof end !== 'number') return {before: plain(value.slice(-CONTEXT)), after: ''};
+    return {before: plain(value.slice(Math.max(0, start - CONTEXT), start)), after: plain(value.slice(end, end + CONTEXT))};
   }
   const BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIGCAPTION|FIGURE|FOOTER|H[1-6]|HEADER|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TD|TH|TR|UL)$/;
   function isBlock(el) {
@@ -107,20 +110,28 @@
       }
     }
   }
-  /* Rich text (Gmail, chat boxes, editors): what stands before the cursor in its own paragraph. An empty answer
-     means the cursor is at the start of a line. */
-  function richContext(host) {
+  /* Rich text (Gmail, chat boxes, editors): what stands before and behind the cursor in its own paragraph. An
+     empty "before" means the cursor is at the start of a line. */
+  function richAround(host) {
     const sel = window.getSelection();
     const caret = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
-    if (!caret || !host.contains(caret.startContainer)) return plain(host.innerText || '').slice(-CONTEXT);
-    let block = caret.startContainer.nodeType === 1 ? caret.startContainer : caret.startContainer.parentElement;
-    while (block && block !== host && !isBlock(block)) block = block.parentElement;
-    const range = document.createRange();
-    range.selectNodeContents(block || host);
-    range.setEnd(caret.startContainer, caret.startOffset);
-    const got = {text: '', broke: false};
-    gather(range.cloneContents(), got);
-    return plain(got.text).slice(-CONTEXT);
+    if (!caret || !host.contains(caret.startContainer)) return {before: plain(host.innerText || '').slice(-CONTEXT), after: ''};
+    const paragraph = node => {
+      let block = node.nodeType === 1 ? node : node.parentElement;
+      while (block && block !== host && !isBlock(block)) block = block.parentElement;
+      return block || host;
+    };
+    const read = range => {
+      const got = {text: '', broke: false};
+      gather(range.cloneContents(), got);
+      return plain(got.text);
+    };
+    const front = document.createRange(), back = document.createRange();
+    front.selectNodeContents(paragraph(caret.startContainer));
+    front.setEnd(caret.startContainer, caret.startOffset);
+    back.selectNodeContents(paragraph(caret.endContainer));
+    back.setStart(caret.endContainer, caret.endOffset);
+    return {before: read(front).slice(-CONTEXT), after: read(back).slice(0, CONTEXT)};
   }
 
   /* ---------- typing ---------- */
@@ -158,32 +169,119 @@
     host.dispatchEvent(inputEvent(text));
     return true;
   }
-  function typeIntoRich(host, text) {
+  /* ---------- typing into rich text ---------- */
+  /* The editors of large sites (Facebook, X, Slack, ChatGPT…) keep a copy of the text of their own and follow the
+     keyboard through events. Text that simply appears in the page they lose, undo or break on. So each piece is
+     first announced the way a browser announces typing; an editor that takes it over says so (preventDefault)
+     and writes the piece itself. Only what nobody took is typed by the browser. */
+  function announce(host, inputType, data) {
+    const init = {inputType: inputType, data: data, bubbles: true, cancelable: true, composed: true};
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      const at = sel.getRangeAt(0);
+      try {
+        init.targetRanges = [new StaticRange({startContainer: at.startContainer, startOffset: at.startOffset, endContainer: at.endContainer, endOffset: at.endOffset})];
+      } catch (err) { /* the announcement goes without the place */ }
+    }
+    return !host.dispatchEvent(new InputEvent('beforeinput', init));
+  }
+  /* The older announcement, the one React listens for (Draft.js, the editor of X). */
+  function announceText(host, text) {
+    let event;
+    try {
+      event = document.createEvent('TextEvent');
+      event.initTextEvent('textInput', true, true, window, text);
+    } catch (err) { return false; }   // this browser no longer has the event
+    return !host.dispatchEvent(event);
+  }
+  /* Shift+Enter, and never Enter alone: in chat boxes Enter sends the message. For the same reason a line break
+     is never announced as a new paragraph, which several editors treat as Enter. */
+  function pressShiftEnter(host) {
+    const init = {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, shiftKey: true, bubbles: true, cancelable: true, composed: true, view: window};
+    const taken = !host.dispatchEvent(new KeyboardEvent('keydown', init));
+    host.dispatchEvent(new KeyboardEvent('keyup', init));
+    return taken;
+  }
+  /* ProseMirror (ChatGPT, Claude, Jira, GitLab…) and Draft.js (X) take line breaks from the keyboard only. One
+     typed by the browser they turn into spaces, or fall over it. Other editors are not sent keys: a key can mean
+     more than the edit it makes. */
+  const KEYS_ONLY = '.ProseMirror, .public-DraftEditor-content';
+  /* CodeMirror (code and Markdown boxes) keeps every line in a block of its own and follows typing by reading the
+     page. The browser's line break leaves a mark behind the cursor, which CodeMirror reads as one more empty
+     line. A split of the block it reads as the one new line it is, and it makes no Enter key of it. */
+  const LINE_BLOCKS = '.cm-content';
+  function typeText(host, text) {
+    if (!announce(host, 'insertText', text) && !announceText(host, text) && !exec('insertText', text)) insertAtCursor(host, text);
+  }
+  /* Says how the line break was made: 'editor' (it took the announcement), 'key' (it took Shift+Enter),
+     'browser' (the browser typed it), or '' (not at all). */
+  function typeLineBreak(host) {
+    if (announce(host, 'insertLineBreak', null)) return 'editor';
+    if (host.matches(KEYS_ONLY)) return pressShiftEnter(host) ? 'key' : '';
+    if (host.matches(LINE_BLOCKS) && exec('insertParagraph')) return 'browser';
+    if (!exec('insertLineBreak') && !exec('insertText', '\n')) insertAtCursor(host, '\n');
+    return 'browser';
+  }
+  /* A turn of the page's own work: editors redraw between two keystrokes, and the next one has to find the cursor
+     where the last one left it. (Not a timer: those are slowed down in windows that are covered.)
+     false: the text box went away meanwhile, because a dialog closed or the page moved on. */
+  const turn = () => new Promise(done => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => { channel.port1.close(); done(); };
+    channel.port2.postMessage(0);
+  });
+  async function redrawn(host) {
+    await turn();
+    await turn();
+    return target() === host;
+  }
+  async function typeIntoRich(host, text) {
     const sel = window.getSelection();
     if (sel && (!sel.rangeCount || !host.contains(sel.anchorNode))) {   // focused, but the cursor is elsewhere: go to the end
       sel.selectAllChildren(host);
       sel.collapseToEnd();
     }
-    text.split(/(\n\n|\n)/).forEach(piece => {
-      if (!piece) return;
-      if (piece === '\n\n') { if (!exec('insertParagraph')) exec('insertText', '\n\n') || insertAtCursor(host, '\n\n'); }
-      else if (piece === '\n') { if (!exec('insertLineBreak')) exec('insertText', '\n') || insertAtCursor(host, '\n'); }
-      else if (!exec('insertText', piece)) insertAtCursor(host, piece);
-    });
+    const pieces = text.split(/(\n)/).filter(Boolean);
+    let settled = true;   // nothing typed so far is still being worked into the editor
+    for (const piece of pieces) {
+      if (!settled && !(await redrawn(host))) return;
+      settled = false;
+      if (piece !== '\n') { typeText(host, piece); continue; }
+      const before = richAround(host).before;
+      const how = typeLineBreak(host);
+      // What the browser typed is in the page when the command returns: nothing to wait for. An editor that took
+      // the piece over works it in a moment later.
+      settled = how === 'browser';
+      if (how === 'browser' || how === 'editor') continue;
+      // ProseMirror takes every Enter key, also where it makes no line break of it (a title, a one-line box).
+      if (how === 'key') {
+        if (!(await redrawn(host))) return;
+        settled = true;
+        if (richAround(host).before !== before) continue;
+      }
+      if (before && !/\s$/.test(before)) { typeText(host, ' '); settled = false; }   // no line break here: a space keeps the words apart
+    }
   }
   /* Types one finished phrase where the cursor is. ok: false means no text box has the cursor in this frame. */
+  let typing = Promise.resolve();
   function insert(raw, lang) {
-    const el = target();
-    if (!el) return {ok: false};
-    try {
-      const field = isField(el);
-      const chunk = Text.processPhrase(raw, field ? fieldContext(el) : richContext(el), {settings: settings, lang: lang});
-      if (chunk) field ? typeIntoField(el, chunk) : typeIntoRich(el, chunk);
-      if (bar) bar.place(el);   // the text box may have grown or moved
-    } catch (err) {
-      console.warn('Amirus Dictator could not type here:', err);
-    }
-    return {ok: true};
+    const job = typing.then(async () => {
+      const el = target();
+      if (!el) return {ok: false};
+      try {
+        const field = isField(el);
+        const around = field ? fieldAround(el) : richAround(el);
+        const chunk = Text.processPhrase(raw, around.before, {settings: settings, lang: lang, after: around.after});
+        if (chunk && field) typeIntoField(el, chunk);
+        else if (chunk) await typeIntoRich(el, chunk);
+        if (bar) bar.place(el);   // the text box may have grown or moved
+      } catch (err) {
+        console.warn('Amirus Dictator could not type here:', err);
+      }
+      return {ok: true};
+    });
+    typing = job.then(() => {}, () => {});   // one phrase after the other, whatever happens to one of them
+    return job;
   }
 
   /* ---------- the mic bar (top frame only) ---------- */
@@ -347,7 +445,7 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
     switch (msg.type) {
       case 'ping': reply({ok: true}); break;
       case 'where': reply({holder: !target() && !!spot()}); break;
-      case 'final': reply(insert(msg.text, msg.lang)); break;
+      case 'final': insert(msg.text, msg.lang).then(reply, () => reply({ok: true})); return true;   // answers when typed
       case 'state': {
         const was = active;
         active = msg.phase !== 'idle';

@@ -11,7 +11,7 @@ const browser = {
   HTMLElement: 'readonly', MutationObserver: 'readonly', getComputedStyle: 'readonly', requestAnimationFrame: 'readonly',
   DOMException: 'readonly', performance: 'readonly', queueMicrotask: 'readonly', CSSStyleSheet: 'readonly',
   HTMLInputElement: 'readonly', HTMLTextAreaElement: 'readonly', sessionStorage: 'readonly', Storage: 'readonly',
-  EventTarget: 'readonly',
+  EventTarget: 'readonly', KeyboardEvent: 'readonly', StaticRange: 'readonly', MessageChannel: 'readonly',
 };
 const shared = { AmirusText: 'readonly', AmirusSpeech: 'readonly', AmirusLive: 'readonly' };
 const node = {
@@ -110,6 +110,18 @@ module.exports = [
     // Loaded into the page under test as plain scripts.
     files: ['tests/e2e/helpers/fake-speech.js', 'tests/e2e/pages/*.js'],
     languageOptions: { ecmaVersion: 2018, sourceType: 'script', globals: { ...browser } },
+    rules,
+  },
+  {
+    // Code inside page.evaluate() runs in the browser here as well.
+    files: ['tests/editors/*.js'],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'commonjs', globals: { ...node, ...browser } },
+    rules,
+  },
+  {
+    // Bundled with the editor each one sets up (tests/editors/build.js).
+    files: ['tests/editors/engines/*.js'],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: { ...browser } },
     rules,
   },
 ];

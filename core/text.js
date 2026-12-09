@@ -126,7 +126,8 @@
      o.settings  the settings object (see DEFAULTS)
      o.lang      'bn' or 'en': the language the phrase was spoken in
      o.partial   true while the phrase is still being spoken (live typing): no closing punctuation is added
-     o.whole     the full phrase when only its tail is being typed, so a question is still spotted */
+     o.whole     the full phrase when only its tail is being typed, so a question is still spotted
+     o.after     the text behind the cursor, when the phrase goes into the middle of a text */
   function processPhrase(raw, before, o) {
     var S = o.settings, bn = o.lang === 'bn';
     before = before || '';
@@ -149,6 +150,8 @@
     if (!t) return '';   // a correction can replace the whole phrase with nothing
     if (before && !/\s$/.test(before) && !/^[\s,.?!।;:)\]]/.test(t)) t = ' ' + t;
     if (/\s$/.test(before)) t = t.replace(/^[ \t]+/, '');
+    // Into the middle of a text: keep the new words apart from the word that follows.
+    if (S.autocorrect && o.after && !o.partial && /\S$/.test(t) && /^[^\s.,;:!?।)\]}]/.test(o.after)) t += ' ';
     return t;
   }
 
