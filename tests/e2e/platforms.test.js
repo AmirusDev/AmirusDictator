@@ -9,6 +9,12 @@ const { startFakeHelper } = require('./helpers/fake-helper.js');
 const { becomes, matches, holds, pause } = require('./helpers/wait.js');
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+/* Tests about the other systems name theirs too: the computer that runs the tests may itself be a Windows one. */
+const OTHER_SYSTEMS = {
+  Mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  Linux: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  ChromeOS: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+};
 const noMobile = ENGINE === 'firefox' && 'Firefox cannot emulate a phone';
 function phone(name) {
   const { defaultBrowserType, ...device } = devices[name];   // eslint-disable-line no-unused-vars
@@ -194,15 +200,18 @@ test('zooming in with two fingers does not switch to the compact layout', { skip
   const { page } = await open(t, {
     context: phone('iPhone 14'),
     // A pinch zoom leaves the page as it is and only reports a smaller "visual viewport" with a scale. Do the same.
+    // Safari, unlike Chrome, also reports the window itself as that much smaller (__pinch(2, true)).
     init: () => {
-      let scale = 1;
+      let scale = 1, windowToo = false;
+      const full = Object.getOwnPropertyDescriptor(window, 'innerHeight').get.bind(window);
       const view = new EventTarget();
       for (const key of ['offsetTop', 'offsetLeft', 'pageTop', 'pageLeft']) view[key] = 0;
       Object.defineProperty(view, 'scale', { get: () => scale });
       Object.defineProperty(view, 'width', { get: () => window.innerWidth / scale });
-      Object.defineProperty(view, 'height', { get: () => window.innerHeight / scale });
+      Object.defineProperty(view, 'height', { get: () => full() / scale });
       Object.defineProperty(window, 'visualViewport', { get: () => view, configurable: true });
-      window.__pinch = factor => { scale = factor; view.dispatchEvent(new Event('resize')); };
+      Object.defineProperty(window, 'innerHeight', { get: () => (windowToo ? full() / scale : full()), configurable: true });
+      window.__pinch = (factor, shrinkWindow) => { scale = factor; windowToo = !!shrinkWindow; view.dispatchEvent(new Event('resize')); };
     },
   });
   const look = () => page.evaluate(() => [document.documentElement.className.replace(/\s+/g, ' ').trim(), document.getElementById('mic').offsetHeight]);
@@ -210,6 +219,10 @@ test('zooming in with two fingers does not switch to the compact layout', { skip
   await page.evaluate(() => window.__pinch(2));
   await pause(100);
   assert.deepEqual(await look(), before, 'someone who zooms in to see better does not get smaller controls');
+  await page.evaluate(() => window.__pinch(2, true));
+  await pause(100);
+  assert.equal(await page.evaluate(() => window.innerHeight < 400), true);
+  assert.deepEqual(await look(), before, 'nor in Safari, where the window itself counts as smaller while zoomed in');
 });
 
 test('Android: one phrase per session, Share, and the Android app first', { skip: noMobile }, async t => {
@@ -243,7 +256,8 @@ for (const [name, viewport] of [['a small phone', { width: 320, height: 568 }], 
 }
 
 test('the mic window (?mini=1) is only the mic', async t => {
-  const { page, problems } = await open(t, { query: '?mini=1', context: { viewport: { width: 340, height: 168 } } });
+  // (Without the helper: on Windows the window would look for it. The tests with the helper are further down.)
+  const { page, problems } = await open(t, { query: '?mini=1', context: { userAgent: OTHER_SYSTEMS.Linux, viewport: { width: 340, height: 168 } } });
   assert.equal(await page.title(), 'Amirus Dictator Mic', 'the Windows helper finds its window by this title');
   assert.ok(await page.locator('#fm').isVisible());
   assert.ok(await page.locator('#mic').isHidden() && await page.locator('#text').isHidden());
@@ -369,14 +383,21 @@ test('Windows helper', async t => {
     const other = await context.newPage();
     await other.goto(app.url);
     await holds(() => helper.listeners === 2, 'both tabs are connected');
+    // The helper's mic window is open as well. It is connected whatever the switch says.
+    const mic = await context.newPage();
+    await mic.goto(app.url + '?mini=1');
+    await holds(() => helper.listeners === 3);
     await page.bringToFront();
     await page.click('#openSettings');
     await page.locator('[data-key="typeOut"]').uncheck();
-    await holds(() => helper.listeners === 0, 'both let go of the helper');
+    await holds(() => helper.listeners === 1, 'both let go of the helper');
     assert.equal(await other.locator('#helperStatus').textContent(), 'Off');
     await page.locator('[data-key="typeOut"]').check();
-    await holds(() => helper.listeners === 2, 'and both connect again');
+    await holds(() => helper.listeners === 3, 'and both connect again');
     await becomes(() => other.locator('#helperStatus').textContent(), 'Helper connected');
+    await pause(200);
+    assert.equal(helper.requests.filter(r => r.path === '/events?mini=1').length, 1,
+      'the mic window kept its one connection: the helper takes a new one for a newly opened window');
   });
 
   await t.test('the mic button opens the always-on-top mic window', { skip: ENGINE !== 'chromium' && 'only Chromium has always-on-top windows' }, async t => {
@@ -405,12 +426,14 @@ test('Windows helper', async t => {
 
   await t.test('other systems never call the helper', async t => {
     helper.forget();
-    const { page } = await open(t, { storage: { 'ad.settings': { typeOut: true } } });
-    await page.click('#openSettings');
-    await page.locator('#appsElsewhere summary').click();
-    assert.ok(await page.locator('#winSwitches').isHidden());
-    await pause(200);
-    assert.deepEqual(helper.requests, []);
+    for (const [system, userAgent] of Object.entries(OTHER_SYSTEMS)) {
+      const { page } = await open(t, { context: { userAgent }, storage: { 'ad.settings': { typeOut: true } } });
+      await page.click('#openSettings');
+      await page.locator('#appsElsewhere summary').click();
+      assert.ok(await page.locator('#winSwitches').isHidden(), system);
+      await pause(200);
+      assert.deepEqual(helper.requests, [], system);
+    }
   });
 });
 

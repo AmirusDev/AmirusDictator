@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<title>Text boxes inside components, and one that becomes a text box when clicked</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; max-width: 640px; }
+  textarea, input { display: block; width: 100%; margin: 6px 0 18px; padding: 8px; font: inherit; }
+  #title { padding: 8px; border: 1px dashed #999; min-height: 24px; }
+</style>
+</head>
+<body>
+<h1>Components</h1>
+<label>An ordinary box <textarea id="area" rows="2"></textarea></label>
+<p>A component with a button and a text box (open shadow root):</p>
+<div id="open"></div>
+<p>A component that keeps its text box to itself (closed shadow root):</p>
+<div id="closed"></div>
+<p>A title that becomes a text box when it is clicked:</p>
+<div id="title" tabindex="0">Click to edit</div>
+<script src="shadow.js"></script>
+</body>
+</html>

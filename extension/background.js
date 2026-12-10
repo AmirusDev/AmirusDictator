@@ -16,6 +16,7 @@ const LIVE_ICON = {16: 'icons/live-16.png', 32: 'icons/live-32.png', 48: 'icons/
 const EVERYWHERE = {origins: ['<all_urls>']};
 const WAITING_LIMIT = 30;
 const ARRIVE_MS = 10000;   // how long a tab the user has just gone to may take to show its page
+const INJECT_MS = 1500;    // how long putting the script into a tab may take before the tab counts as not there yet
 
 const EXPLAIN = {
   unsupported: 'This browser has no speech recognition. Use Google Chrome.',
@@ -88,21 +89,34 @@ async function ensureOffscreen() {
 async function closeOffscreen() {
   try { if (await hasOffscreen()) await chrome.offscreen.closeDocument(); } catch (err) { /* already closed */ }
 }
+let closing = 0;
 function closeOffscreenSoon() {
   // Normally the listening page says when its last session has ended; this covers a recognizer that never does.
-  setTimeout(() => serial(() => { if (state.phase === 'idle') return closeOffscreen(); return undefined; }), 6000);
+  // (Only the latest stop counts: the last words of a run that was started and stopped since get their own time.)
+  const mine = ++closing;
+  setTimeout(() => serial(() => (mine === closing && state.phase === 'idle' ? closeOffscreen() : undefined)), 6000);
 }
 
-/* Puts content.js into every frame of the tab that Chrome lets this extension reach. */
+/* Puts content.js into every frame of the tab that Chrome lets this extension reach, at once: frames that are
+   still on their way are not waited for (they get the script when the cursor goes into them, see onFocus, and
+   when the page has finished loading, see pageChanged).
+   true: the page is there, the script is in it, and it is a web page, which can show the bar. */
 async function inject(tabId) {
-  try {
-    await chrome.scripting.executeScript({target: {tabId: tabId, allFrames: true}, files: ['core/text.js', 'shared.js', 'content.js']});
-    return true;
-  } catch (err) {
-    // The extension's own settings page cannot be injected into; it loads the script itself for its try-it box.
-    const pong = await toTab(tabId, {type: 'ping'}, 0);
-    return !!(pong && pong.ok);
-  }
+  const put = chrome.scripting.executeScript({
+    target: {tabId: tabId, allFrames: true}, files: ['core/text.js', 'shared.js', 'content.js'], injectImmediately: true
+  }).catch(() => {});   // not allowed there. (The extension's own settings page loads the script itself, for its try-it box.)
+  // A tab that still waits for its server keeps this call waiting with it, and every other event behind it, Stop
+  // included. After a moment such a tab counts as not there yet.
+  await Promise.race([put, new Promise(done => setTimeout(done, INJECT_MS))]);
+  const pong = await toTab(tabId, {type: 'ping'}, 0);
+  return !!(pong && pong.ok);
+}
+/* The user pointed at a frame (the right-click menu): the words go there if the script is in it. If it is not,
+   the frame comes from a site this extension may not touch, and the bar says so. */
+async function pointedAt(tabId, frameId) {
+  if (frameId == null) return {frameId: null, hasTarget: false, held: false};
+  const there = !!(await toTab(tabId, {type: 'ping'}, frameId));
+  return {frameId: there ? frameId : null, hasTarget: there, held: !there};
 }
 
 /* Shows the current state on the toolbar button and in the page. */
@@ -142,7 +156,9 @@ async function start(tab, frameId, afterGrant) {
     // The hidden page cannot ask for the microphone. Ask in a visible tab, then come back here.
     state.resumeTab = tab.id;
     state.resumeFrame = frameId == null ? null : frameId;
-    const page = await chrome.tabs.create({url: 'mic.html', openerTabId: tab.id, index: tab.index + 1});
+    // (From a private window Chrome opens the tab in an ordinary one, where it cannot be the neighbour of this one.)
+    const page = await chrome.tabs.create({url: 'mic.html', openerTabId: tab.id, index: tab.index + 1})
+      .catch(() => chrome.tabs.create({url: 'mic.html'}));
     state.micTab = page.id;
     await save();
     return;
@@ -150,9 +166,7 @@ async function start(tab, frameId, afterGrant) {
   const old = state.tabId;
   if (old != null && old !== tab.id) toTab(old, {type: 'state', phase: 'idle'});
   state.tabId = tab.id;
-  state.frameId = frameId == null ? null : frameId;
-  state.hasTarget = frameId != null;
-  state.held = false;
+  Object.assign(state, await pointedAt(tab.id, frameId));
   state.arriveBy = 0;
   state.waiting = [];
   if (!answer || !answer.ok) {
@@ -193,22 +207,50 @@ async function retarget(tab, frameId) {
 async function moveTo(tab, frameId, arriveBy) {
   if (state.tabId !== tab.id) await toTab(state.tabId, {type: 'state', phase: 'idle'});
   state.tabId = tab.id;
-  state.frameId = frameId == null ? null : frameId;
-  state.hasTarget = frameId != null;
-  state.held = false;
+  Object.assign(state, await pointedAt(tab.id, frameId));
   state.arriveBy = arriveBy;
   state.waiting = [];
   await save();
   await paint();
 }
 /* The user went to a tab where nothing can be done right now. It may be a page that is still on its way (a link
-   opened in a new tab), so dictation waits there for a moment: tabs.onUpdated carries on when the page has come.
+   opened in a new tab), so dictation waits there for a moment: pageChanged carries on when the page has come.
    If none comes, the microphone goes off rather than stay on where nothing can be typed. */
 async function awaitPage(tab) {
   await moveTo(tab, null, Date.now() + ARRIVE_MS);
   setTimeout(() => serial(async () => {
     if (state.phase !== 'idle' && state.arriveBy && Date.now() >= state.arriveBy) await stop();
   }), ARRIVE_MS + 100);
+}
+/* The user is on another tab now: they switched tabs, or went to another window. Follow them if they allowed the
+   extension on every site; otherwise the microphone goes off rather than keep listening behind their back. */
+async function wentTo(tab) {
+  if (!(await chrome.permissions.contains(EVERYWHERE))) await stop();
+  else if (!(await retarget(tab, null))) await awaitPage(tab);
+}
+/* Chrome reports a change in the tab dictation is on, and says little about what changed (without the right to
+   read addresses, nothing at all). So the page is asked: a copy of the script that knows dictation is on can
+   only be the one that was told, in the page that was there before.
+   loaded: the tab has finished loading. */
+async function pageChanged(tabId, loaded) {
+  if (tabId !== state.tabId || state.phase === 'idle') return;
+  const pong = await toTab(tabId, {type: 'ping'}, 0);
+  if (pong && pong.active) {
+    // The same page: only its address changed (pages do that without loading anything), or a frame in it went
+    // somewhere else. The text box and the bar are where they were.
+    if (loaded && await inject(tabId)) await paint();   // frames that came since get the script, and report
+    return;
+  }
+  // Another page took its place, or the page that was waited for has come. Carry on there if Chrome still
+  // allows it; otherwise stop now, and not when the new page has finished loading, which can take long.
+  if (await inject(tabId)) {
+    state.frameId = null;
+    state.hasTarget = false;
+    state.held = false;
+    state.arriveBy = 0;
+    await save();
+    await paint();
+  } else await stop();
 }
 
 async function toggleLanguage() {
@@ -222,15 +264,40 @@ async function typeInto(frameId, phrase) {
   const answer = await toTab(state.tabId, {type: 'final', text: phrase.text, lang: phrase.lang}, frameId);
   return !!(answer && answer.ok);
 }
+/* Types a phrase into the frame that has the text box, or else into the page itself. Gives the frame that took
+   it, or null when no text box has the cursor. */
+async function place(phrase) {
+  const frame = state.frameId == null ? 0 : state.frameId;
+  if (await typeInto(frame, phrase)) return frame;
+  if (frame !== 0 && await typeInto(0, phrase)) return 0;
+  return null;
+}
 async function deliver(phrase) {
   if (state.tabId == null) return;
-  const frame = state.frameId == null ? 0 : state.frameId;
-  if (await typeInto(frame, phrase)) return;
-  if (frame !== 0 && await typeInto(0, phrase)) return;
+  // What still waits for a text box was said earlier, so it goes in first.
+  const queue = state.waiting.concat([phrase]);
+  let took = null;
+  while (queue.length) {
+    const frame = await place(queue[0]);
+    if (frame == null) break;
+    took = frame;
+    queue.shift();
+  }
+  if (!queue.length) {
+    // A text box can get the cursor without its page noticing. Then this is where it shows.
+    if (state.waiting.length || !state.hasTarget || state.frameId !== took) {
+      state.waiting = [];
+      state.frameId = took;
+      state.hasTarget = true;
+      state.held = false;
+      await save();
+      if (state.phase !== 'idle') await paint();
+    }
+    return;
+  }
   if (state.phase === 'idle') return;   // dictation is over and there is nowhere to put it
-  // No text box has the cursor: keep the phrase until one does.
-  state.waiting.push(phrase);
-  if (state.waiting.length > WAITING_LIMIT) state.waiting.shift();
+  // No text box has the cursor: keep the words until one does.
+  state.waiting = queue.slice(-WAITING_LIMIT);
   state.hasTarget = false;
   await save();
   await paint();
@@ -318,6 +385,7 @@ async function micGranted(sender) {
   if (resume == null) return;
   try {
     const tab = await chrome.tabs.update(resume, {active: true});
+    await chrome.windows.update(tab.windowId, {focused: true}).catch(() => {});   // the question may have been asked in another window
     await start(tab, frame, true);
   } catch (err) { /* that tab is gone */ }
 }
@@ -350,7 +418,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!sender.tab && /\/offscreen\.html$/.test(sender.url || '')) serial(() => onSpeech(msg));
       break;
     case 'focus': serial(() => onFocus(msg, sender)); break;
-    case 'stop': serial(stop); break;
+    case 'stop':
+      serial(async () => {
+        await stop();
+        // A bar that was left showing in a page where dictation is not on (any more) is told so.
+        if (sender.tab && (state.phase === 'idle' || sender.tab.id !== state.tabId)) await toTab(sender.tab.id, {type: 'state', phase: 'idle'});
+      });
+      break;
     case 'toggle':
       // The Start button of the practice box on the settings page.
       if (sender.tab && String(sender.url).indexOf(chrome.runtime.getURL('')) === 0) serial(() => toggle(sender.tab, sender.frameId || 0));
@@ -387,40 +461,41 @@ chrome.tabs.onRemoved.addListener(tabId => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status === 'loading') {
-    serial(async () => {
-      const at = state.blockedTabs.indexOf(tabId);
-      if (at < 0) return;
+  // "loading": the tab has gone to another page, or its page has changed its address. "complete": it has finished
+  // loading. Other changes (a new title, sound) say nothing about the page.
+  if (!change.status) return;
+  serial(async () => {
+    const at = change.status === 'loading' ? state.blockedTabs.indexOf(tabId) : -1;
+    if (at >= 0) {
       state.blockedTabs.splice(at, 1);   // the tab went somewhere else: the button works normally again
       await save();
       await chrome.action.setPopup({tabId: tabId, popup: ''}).catch(() => {});
-    });
-  } else if (change.status === 'complete') {
-    serial(async () => {
-      if (tabId !== state.tabId || state.phase === 'idle') return;
-      // The page was replaced by a new one. Carry on there if Chrome still allows it, otherwise stop.
-      if (await inject(tabId)) {
-        state.frameId = null;
-        state.hasTarget = false;
-        state.held = false;
-        state.arriveBy = 0;
-        await save();
-        await paint();
-      } else await stop();
-    });
-  }
+    }
+    await pageChanged(tabId, change.status === 'complete');
+  });
 });
 
 chrome.tabs.onActivated.addListener(info => {
   serial(async () => {
-    if (state.phase === 'idle' || info.tabId === state.tabId || info.tabId === state.micTab) return;
+    if (state.phase === 'idle' || state.tabId == null || info.tabId === state.tabId || info.tabId === state.micTab) return;
     // This may be old news by now: closing a tab makes Chrome show a neighbour for a moment before the tab that
     // was asked for. Only the tab that is in front right now counts.
     const [front] = await chrome.tabs.query({active: true, windowId: info.windowId});
     if (!front || front.id !== info.tabId) return;
-    // The user went to another tab. Follow them if they allowed the extension on every site; otherwise the
-    // microphone goes off rather than keep listening behind their back.
-    if (!(await chrome.permissions.contains(EVERYWHERE))) await stop();
-    else if (!(await retarget(front, null))) await awaitPage(front);
+    // A tab that comes to the front in another window does not take the user away from the tab they dictate in
+    // (the tab that asked for the microphone closes there, for one). Going to that window does: see below.
+    const mine = await chrome.tabs.get(state.tabId).catch(() => null);
+    if (mine && mine.windowId !== info.windowId) return;
+    await wentTo(front);
+  });
+});
+
+chrome.windows.onFocusChanged.addListener(windowId => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;   // another program, or none: dictation stays where it is
+  serial(async () => {
+    if (state.phase === 'idle') return;
+    const [front] = await chrome.tabs.query({active: true, windowId: windowId});
+    if (!front || front.id === state.tabId || front.id === state.micTab) return;
+    await wentTo(front);
   });
 });

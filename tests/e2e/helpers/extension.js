@@ -1,7 +1,7 @@
 'use strict';
 // Loads the Chrome extension into a real Chromium for the end-to-end tests.
 //
-// Two things about the real extension cannot be driven by a test, so the copy under test differs in exactly
+// Some things about the real extension cannot be driven by a test, so the copy under test differs in exactly
 // these ways (see buildTestExtension):
 //  - The toolbar button and keyboard shortcut cannot be pressed from outside the browser. The tests fire the
 //    same event by hand, which does not come with the one-off access to the page ("activeTab") that a real
@@ -12,12 +12,21 @@
 //  - Nobody is there to answer Chrome's "allow the microphone?" box, and Chromium will not let a test grant a
 //    permission to an extension. The browser is started so that it always allows (and has a fake microphone);
 //    to test the asking, the two pages involved get PERMISSION below, which lets a test play Chrome's box.
+//  - A click in the right-click menu tells the extension which frame of the page it was made in, by a number
+//    that only Chrome knows. The test copy may ask Chrome for these numbers (the "webNavigation" permission,
+//    which the extension itself never uses), so that a test can play such a click in any frame.
+//
+// A test that needs the real one-off access can have it: launchExtension({ hosts: [], realButton: true }) gives a
+// copy with no access to any page, and ext.pressRealButton(page) presses the toolbar button through the
+// browser's debugging protocol, which Chrome takes for a press by the user. The same protocol reloads the
+// extension the way Chrome's own "Reload" button does (ext.reload).
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { collect } = require('../../../scripts/build-extension.js');
+const { becomes, holds } = require('./wait.js');
 
 const BRIDGE = `
 /* Tests reach the fake recognizer in this hidden page with chrome.runtime.sendMessage({to: 'test-speech', ...}). */
@@ -71,6 +80,7 @@ function buildTestExtension(dir, { hosts = TEST_HOSTS, recognizer = 'fake' } = {
   const files = collect();
   const manifest = JSON.parse(files.get('manifest.json').toString('utf8'));
   manifest.host_permissions = hosts;
+  manifest.permissions = manifest.permissions.concat('webNavigation');
   files.set('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)));
   const offscreen = files.get('offscreen.html').toString('utf8');
   const marker = '<script src="core/speech.js"></script>';
@@ -94,19 +104,25 @@ function buildTestExtension(dir, { hosts = TEST_HOSTS, recognizer = 'fake' } = {
   return dir;
 }
 
-/* Starts Chromium with the extension installed. */
-async function launchExtension({ hosts, recognizer } = {}) {
+/* Starts Chromium with the extension installed.
+   realButton: Chrome takes orders about its extensions from the test, so the toolbar button can be pressed for
+   real (pressRealButton) and the extension reloaded (reload).
+   backForwardCache: pages that are left are kept for the Back button, as in every real Chrome (Playwright
+   switches that off unless told otherwise). */
+async function launchExtension({ hosts, recognizer, realButton = false, backForwardCache = false } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'amirus-ext-'));
   const dir = buildTestExtension(path.join(work, 'extension'), { hosts, recognizer });
   const context = await chromium.launchPersistentContext(path.join(work, 'profile'), {
     channel: 'chromium',   // the full browser: the headless shell cannot load extensions
     headless: true,
     viewport: { width: 1000, height: 720 },
+    ignoreDefaultArgs: backForwardCache ? ['--disable-back-forward-cache'] : [],
     args: [
       `--disable-extensions-except=${dir}`,
       `--load-extension=${dir}`,
       '--use-fake-ui-for-media-stream',       // "Allow" is answered for the test
       '--use-fake-device-for-media-stream',   // and there is a microphone to allow
+      ...(realButton ? ['--enable-unsafe-extension-debugging'] : []),
     ],
   });
   const worker = async () => context.serviceWorkers()[0] || context.waitForEvent('serviceworker', { timeout: 15000 });
@@ -135,6 +151,35 @@ async function launchExtension({ hosts, recognizer } = {}) {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
         chrome.action.onClicked.dispatch(tab);
       });
+    },
+    /* Presses the toolbar button for real. Unlike pressButton this is a press by the user to Chrome, so it
+       comes with the one-off access to the page. The page's address must be the only one of its kind among the
+       open tabs. Needs launchExtension({ realButton: true }). */
+    async pressRealButton(page) {
+      await page.bringToFront();
+      const session = await context.browser().newBrowserCDPSession();
+      try {
+        const { targetInfos } = await session.send('Target.getTargets', { filter: [{ type: 'tab', exclude: false }] });
+        const tabs = targetInfos.filter(target => target.type === 'tab' && target.url === page.url());
+        if (tabs.length !== 1) throw new Error('Cannot tell which tab is meant: ' + JSON.stringify(targetInfos.map(target => target.url)));
+        await session.send('Extensions.triggerAction', { id, targetId: tabs[0].targetId });
+      } finally {
+        await session.detach().catch(() => {});
+      }
+    },
+    /* Reloads the extension, as "Reload" on Chrome's extensions page does, and as an update does: every part of
+       it starts anew (its own pages close, the welcome page among them), and what it had put into web pages is
+       left behind. Needs launchExtension({ realButton: true }). */
+    async reload() {
+      const session = await context.browser().newBrowserCDPSession();
+      const fresh = context.waitForEvent('serviceworker', { timeout: 15000 });
+      fresh.catch(() => {});   // reported below, if the reload itself did not fail first
+      try {
+        await session.send('Extensions.loadUnpacked', { path: dir });
+        await fresh;
+      } finally {
+        await session.detach().catch(() => {});
+      }
     },
     async pressLanguageShortcut() {
       await ext.inWorker(() => chrome.commands.onCommand.dispatch('toggle-language'));
@@ -166,15 +211,15 @@ async function launchExtension({ hosts, recognizer } = {}) {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
         let frameId = 0;
         if (frameUrl) {
-          const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => location.href });
-          frameId = frames.find(f => f.result === frameUrl && f.frameId !== 0).frameId;
+          const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+          frameId = frames.find(f => f.url === frameUrl && f.frameId !== 0).frameId;
         }
         chrome.contextMenus.onClicked.dispatch({ menuItemId: 'dictate', editable: true, frameId }, tab);
       }, url);
     },
-    /* The mic bar the extension shows in a page, read from inside the extension's own script world (the page
-       itself cannot see into it). null when there is no bar. */
-    async bar(page) {
+    /* Runs an expression in the script world that the extension has in a page (the page itself cannot see into
+       it). Gives {there: false} when the extension has no script in the page. */
+    async inPage(page, expression) {
       const session = await context.newCDPSession(page);
       try {
         const worlds = [];
@@ -182,13 +227,20 @@ async function launchExtension({ hosts, recognizer } = {}) {
         await session.send('Runtime.enable');
         const main = (await session.send('Page.getFrameTree')).frameTree.frame.id;
         const world = worlds.find(w => w.origin === origin && w.auxData && w.auxData.frameId === main && w.auxData.type === 'isolated');
-        if (!world) return null;
-        const { result, exceptionDetails } = await session.send('Runtime.evaluate', { contextId: world.id, returnByValue: true, expression: BAR });
-        if (exceptionDetails) throw new Error('Reading the mic bar failed: ' + exceptionDetails.text);
-        return result.value;
+        if (!world) return { there: false };
+        const { result, exceptionDetails } = await session.send('Runtime.evaluate', { contextId: world.id, returnByValue: true, expression });
+        if (exceptionDetails) throw new Error('Reading from the extension\'s side of the page failed: ' + exceptionDetails.text);
+        return { there: true, value: result.value };
       } finally {
         await session.detach().catch(() => {});
       }
+    },
+    /* Has the extension put a script into this page? */
+    async injected(page) { return (await ext.inPage(page, 'true')).there; },
+    /* The mic bar the extension shows in a page. null when there is no bar. */
+    async bar(page) {
+      const got = await ext.inPage(page, BAR);
+      return got.there ? got.value : null;
     },
     /* Clicks a part of the mic bar with the mouse: 'stop', 'lang' or 'settings'. */
     async clickBar(page, part) {
@@ -231,4 +283,20 @@ const BAR = `(() => {
   };
 })()`;
 
-module.exports = { launchExtension, buildTestExtension, TEST_HOSTS, EVERYWHERE };
+/* What several test files ask of a browser with the extension. */
+const phase = ext => ext.state().then(state => state.phase);
+/* How many hidden listening pages the extension has open: one while dictation is on. */
+const listeningPages = ext => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length);
+/* Waits until dictation is on and the recognizer listens. */
+async function listening(ext) {
+  await becomes(() => phase(ext), 'live');
+  await holds(async () => (await ext.speechStatus()).active, 'the recognizer is listening');
+}
+/* Clicks into a text box and starts dictation there, as the toolbar button or Alt+Shift+D would. */
+async function dictateInto(ext, page, selector) {
+  await page.click(selector);
+  await ext.pressButton(page);
+  await listening(ext);
+}
+
+module.exports = { launchExtension, buildTestExtension, TEST_HOSTS, EVERYWHERE, phase, listeningPages, listening, dictateInto };

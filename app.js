@@ -44,6 +44,7 @@
   const CHOICES = {lang: ['bn', 'en'], bnLocale: ['bn-BD', 'bn-IN'], enLocale: ['en-US', 'en-GB', 'en-IN'],
     digits: ['keep', 'bn', 'en'], theme: ['system', 'light', 'dark']};
   const store = {
+    raw(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
@@ -59,7 +60,8 @@
     return out;
   }
   let S = cleanSettings(store.get('ad.settings', null));
-  const saveSettings = () => store.set('ad.settings', S);
+  let syncedSettings = store.raw('ad.settings');   // the saved settings as this tab last read or wrote them
+  const saveSettings = () => { if (store.set('ad.settings', S)) syncedSettings = store.raw('ad.settings'); };
 
   /* ---------- state ---------- */
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -153,8 +155,9 @@
   let saveTimer = 0, saveWarned = false;
   let synced = '';        // the text as this tab last read it from the browser's storage, or wrote it there
   let autoMark = null;    // {at, value}: where automatic punctuation closed the last phrase, and the text right after
+  let adopted = null;     // the text last taken over from another tab
   function pushUndo() {
-    undoStack.push(els.text.value);
+    undoStack.push({value: els.text.value, mark: autoMark});
     if (undoStack.length > 60) undoStack.shift();
     els.undo.disabled = false;
   }
@@ -167,8 +170,10 @@
     clearTimeout(saveTimer);
     saveTimer = 0;
     // Only this tab's own changes are written. A tab that has made none must never put its copy over what
-    // another tab has saved in the meantime.
-    if (MINI || els.text.value === synced) return;
+    // another tab has saved in the meantime: it looks whether it is behind instead (it is when it held a change
+    // of its own as the other tab saved, and that change was then taken back).
+    if (MINI) return;
+    if (els.text.value === synced) { followText(); return; }
     if (store.set('ad.text', els.text.value)) { synced = els.text.value; return; }
     if (saveWarned || !els.text.value) return;
     saveWarned = true;
@@ -208,7 +213,10 @@
     const value = savedText(synced);
     if (value === synced || els.text.value !== synced) return;
     synced = value;
-    if (els.text.value) pushUndo();
+    // Undo can bring back what this tab itself held. The other tab saves as it is typed in: its text from a
+    // moment ago is not worth one of the undo steps each time.
+    if (els.text.value && els.text.value !== adopted) pushUndo();
+    adopted = value;
     setText(value, value.length);
   }
 
@@ -269,9 +277,10 @@
 
   function undo() {
     if (!undoStack.length) return;
-    const value = undoStack.pop();
+    const last = undoStack.pop();
     els.undo.disabled = !undoStack.length;
-    setText(value, value.length);
+    setText(last.value, last.value.length);
+    autoMark = last.mark;   // a mark that a pause had added is that again
   }
   els.undo.onclick = undo;
   $('clear').onclick = () => {
@@ -284,13 +293,14 @@
     const text = els.text.value;
     if (!text) { toast('Nothing to copy'); return; }
     const oldWay = () => {
-      const ta = els.text, focused = document.activeElement === ta, sel = currentSelection();
+      const ta = els.text, was = document.activeElement, focused = was === ta, sel = currentSelection();
       let ok = false;
       ta.select();
       try { ok = document.execCommand('copy'); } catch (e) { /* not allowed */ }
-      // Put the cursor back where it was: a selection left behind would be replaced by the next phrase.
+      // Put the cursor back where it was (a selection left behind would be replaced by the next phrase), and
+      // the focus too: on the Copy button for someone who pressed it from the keyboard.
       try { ta.setSelectionRange(sel.a, sel.b); } catch (e) { /* not selectable right now */ }
-      if (!focused) ta.blur();
+      if (!focused) { ta.blur(); if (was && was.focus) was.focus(); }
       toast(ok ? 'Copied' : 'Could not copy. Select the text and copy it yourself.');
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Copied'), oldWay);
@@ -474,11 +484,18 @@
   document.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { saveNow(); return; }
-    followText();                     // a tab the browser put to sleep can have missed what another tab saved
+    followSettings();                 // a tab the browser put to sleep can have missed what another tab saved
+    followText();
     if (live) holdScreen(true);       // the screen lock is dropped whenever the page is hidden
   });
   window.addEventListener('pagehide', saveNow);
-  window.addEventListener('pageshow', e => { if (e.persisted) followText(); });
+  window.addEventListener('pageshow', e => {
+    followSettings();
+    // A page that the browser builds again from the tab's history gets its switches set back to how they were
+    // left, after this script has set them: set them once more.
+    syncSettingsUI();
+    if (e.persisted) followText();
+  });
 
   /* ---------- Windows: floating mic + helper that types into other apps ---------- */
   const helperPost = (path, body) => fetch(HELPER + path, {method: 'POST', body: body, headers: {'Content-Type': 'text/plain'}});
@@ -565,8 +582,10 @@
      part that is really visible, and use the compact layout whenever little height is left (any device). */
   const vv = window.visualViewport;
   function fitViewport() {
-    const unzoomed = vv && Math.abs(vv.scale - 1) < 0.01;   // a pinch zoom shrinks what is visible, not the window
-    const height = unzoomed ? vv.height : window.innerHeight;
+    // A pinch zoom shrinks what is visible, not the window. (Safari shrinks window.innerHeight with it; the
+    // height of the page's own frame stays.)
+    const unzoomed = vv && Math.abs(vv.scale - 1) < 0.01;
+    const height = unzoomed ? vv.height : root.clientHeight || window.innerHeight;
     const covered = unzoomed && window.innerHeight - vv.height > 120;
     root.classList.toggle('kb', !!covered);
     if (covered) {
@@ -596,16 +615,23 @@
   /* ---------- several tabs ---------- */
   /* The mic window and other tabs share these settings and this text. Follow what they save, so the tab you
      come back to shows the newest copy (see followText and saveNow for how the text stays safe). */
+  function followSettings() {
+    const saved = store.raw('ad.settings');
+    if (saved === syncedSettings) return;
+    syncedSettings = saved;
+    const lang = S.lang, typeOut = S.typeOut;
+    S = cleanSettings(store.get('ad.settings', null));
+    applyLook();
+    syncSettingsUI();
+    // "Type into other apps" was switched in another tab. (The helper's mic window is connected either way, and
+    // the helper takes a new connection from it for a newly opened window.)
+    if (S.typeOut !== typeOut && !MINI) helperConnect();
+    if (S.lang !== lang) dictation.relaunch();
+    render();
+  }
   window.addEventListener('storage', e => {
-    if (e.key === 'ad.settings') {
-      const lang = S.lang, typeOut = S.typeOut;
-      S = cleanSettings(store.get('ad.settings', null));
-      applyLook();
-      syncSettingsUI();
-      if (S.typeOut !== typeOut) helperConnect();   // "Type into other apps" was switched in another tab
-      if (S.lang !== lang) dictation.relaunch();
-      render();
-    } else if (e.key === 'ad.text') followText();
+    if (e.key === 'ad.settings') followSettings();
+    else if (e.key === 'ad.text') followText();
   });
 
   /* ---------- start ---------- */

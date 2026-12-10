@@ -1,11 +1,11 @@
 'use strict';
 // The Chrome extension, end to end, in a real Chromium with the extension installed.
-// helpers/extension.js explains the three ways the copy under test differs from the real one.
+// helpers/extension.js explains how the copy under test differs from the real one.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
-const { launchExtension, EVERYWHERE } = require('./helpers/extension.js');
+const { launchExtension, EVERYWHERE, phase, listeningPages, dictateInto } = require('./helpers/extension.js');
 const { startServer } = require('../../scripts/serve.js');
 const { watch, ENGINE } = require('./helpers/app.js');
 const { becomes, matches, holds, pause } = require('./helpers/wait.js');
@@ -24,23 +24,13 @@ async function start(t, { page: name = 'fields.html', hosts, recognizer } = {}) 
   await page.goto(site.url + name);
   return { ext, page, problems };
 }
-const phase = ext => ext.state().then(state => state.phase);
-/* How many hidden listening pages the extension has open: one while dictation is on. */
-const listeningPages = ext => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length);
 const value = (page, selector) => page.locator(selector).inputValue();
-/* Clicks into a text box and starts dictation there, as the toolbar button or Alt+Shift+D would. */
-async function dictateInto(ext, page, selector) {
-  await page.click(selector);
-  await ext.pressButton(page);
-  await becomes(() => phase(ext), 'live');
-  await holds(async () => (await ext.speechStatus()).active, 'the recognizer is listening');
-}
 
 test('nothing is in a page until dictation starts there', { skip }, async t => {
   const { ext, page, problems } = await start(t);
   await pause(300);
   assert.equal(await page.locator('amirus-dictator-bar').count(), 0);
-  assert.equal(await ext.bar(page), null, 'no script of the extension is in the page');
+  assert.equal(await ext.injected(page), false, 'no script of the extension is in the page');
   assert.equal(await phase(ext), 'idle');
   assert.equal(await listeningPages(ext), 0, 'nothing is listening');
   assert.deepEqual(problems, []);
@@ -298,6 +288,18 @@ test('the bar stays out of the way of a text box at the bottom of the window', {
   assert.ok(bar.box.bottom < message.y, 'the bar does not cover the message box');
   await ext.speech('say', 'কেমন আছো');
   await becomes(() => page.locator('#message').innerText(), 'কেমন আছো?');
+  await ext.clickBar(page, 'stop');
+  await becomes(() => phase(ext), 'idle');
+
+  // Started before the message box was clicked into: the bar does not sit on the box either, where it would
+  // take the very click it asks for.
+  await page.evaluate(() => { document.activeElement.blur(); document.getElementById('message').textContent = ''; });
+  await ext.pressButton(page);
+  await becomes(async () => { const now = await ext.bar(page); return !!now && now.shown && [now.note, now.top]; }, ['Click into a text box', true]);
+  await page.mouse.click(500, message.y + message.height / 2);   // the middle of the box, where the bar would be
+  await becomes(async () => (await ext.bar(page)).note, 'Listening…');
+  await ext.speech('say', 'ভালো আছি');
+  await becomes(() => page.locator('#message').innerText(), 'ভালো আছি।');
 });
 
 test('settings shape what is typed: digits, corrections, no automatic punctuation', { skip }, async t => {
@@ -421,7 +423,7 @@ test('switching to another tab turns the microphone off', { skip }, async t => {
   const other = await ext.context.newPage();
   await other.goto(site.url + 'chat.html');
   await becomes(() => phase(ext), 'idle');
-  assert.equal(await ext.bar(other), null, 'the other tab is not touched');
+  assert.equal(await ext.injected(other), false, 'the other tab is not touched');
   await page.bringToFront();
   await becomes(async () => { const bar = await ext.bar(page); return !bar || !bar.shown; }, true);
 });
@@ -540,5 +542,11 @@ test('Chrome lets its own recognizer start in the hidden page of the extension',
   await page.click('#area');
   await ext.pressButton(page);
   const told = async () => { const bar = await ext.bar(page); return bar && bar.shown ? bar.note : ''; };
-  await matches(told, /^(?:Listening…|No microphone found\.|The speech service could not be reached\.)/, 'the bar says how far Chrome let it get');
+  const allowed = /^(?:Listening…|No microphone found\.|The speech service could not be reached\.)/;
+  await matches(told, allowed, 'the bar says how far Chrome let it get');
+  // "Listening…" shows as soon as dictation starts, before Chrome has answered: watch what follows it.
+  for (const until = Date.now() + 4000; Date.now() < until; await pause(100)) {
+    const now = await told();
+    if (now) assert.match(now, allowed, 'Chrome does not refuse a moment later either');
+  }
 });

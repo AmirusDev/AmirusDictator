@@ -8,14 +8,12 @@
   'use strict';
 
   const KEY = '__amirusDictator';
-  const earlier = window[KEY];
-  if (earlier) {
-    if (earlier.alive()) return;   // already here: dictation was started on this page before
-    earlier.destroy();             // left behind by a copy of the extension that was updated or reloaded
-  }
+  if (window[KEY]) return;   // already here: dictation was started on this page before
 
   const Ext = self.AmirusExt, Text = self.AmirusText;
   const TOP = window === window.top;
+  // A web page. A feed, a picture or a PDF that the browser shows by itself has no text boxes and cannot show the bar.
+  const PAGE = /^(?:text\/html|application\/xhtml\+xml)$/.test(document.contentType);
   const cleanup = [];
   const on = (target, type, fn, options) => {
     target.addEventListener(type, fn, options);
@@ -35,9 +33,11 @@
 
   /* ---------- which text box has the cursor ---------- */
   const TYPES = /^(?:text|search|url|email|tel)$/;   // never a password box; not numbers or dates either
+  /* The parts a component keeps to itself (its shadow root), also where the page's own scripts may not look. */
+  const inside = el => el.shadowRoot || (chrome.dom && chrome.dom.openOrClosedShadowRoot ? chrome.dom.openOrClosedShadowRoot(el) : null);
   function deepActive() {
     let el = document.activeElement;
-    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    for (let root = el && inside(el); root && root.activeElement; root = inside(el)) el = root.activeElement;
     return el;
   }
   const isField = el => el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
@@ -49,7 +49,25 @@
     if (document.designMode === 'on') return document.body;
     return null;
   }
-  const target = () => editable(deepActive());
+  /* Is the cursor of the page in this frame? A frame keeps an "active element" of its own even when the cursor
+     has never been in it, or has left it for another part of the page; and in a frame whose whole body can be
+     edited (the classic kind of editor) that element is the body. So a frame counts only if it has the focus
+     or, when the window as a whole has none, if every frame on the way up is the active element of its page.
+     (A frame inside another site's page cannot look up: without the focus it does not count.) */
+  function holdsCursor() {
+    if (TOP || document.hasFocus()) return true;
+    try {
+      for (let w = window; w !== w.top; w = w.parent) {
+        const frame = w.frameElement;
+        if (!frame) return false;
+        let el = frame.ownerDocument.activeElement;
+        for (let root = el && el !== frame && inside(el); root && root.activeElement; root = el !== frame && inside(el)) el = root.activeElement;
+        if (el !== frame) return false;
+      }
+      return true;
+    } catch (err) { return false; }
+  }
+  const target = () => (holdsCursor() ? editable(deepActive()) : null);
 
   /* Where on the page the user is typing: the text box, or the frame that holds it. */
   function spot() {
@@ -72,7 +90,23 @@
   on(document, 'focusout', () => setTimeout(() => report(false), 0), true);
   on(window, 'focus', () => report(false));
   on(window, 'blur', () => setTimeout(() => report(false), 0));   // also when the cursor goes into a frame
+  // The cursor can come into a text box without any of the above: inside one component (its focus events do not
+  // reach the page), or when the thing that has the focus turns into a text box. So look again after a click
+  // and after a key. Nothing about the click or the key itself is looked at.
+  on(document, 'pointerup', () => setTimeout(() => report(false), 0), true);
+  on(document, 'keyup', () => setTimeout(() => report(false), 0), true);
   on(window, 'resize', () => { if (bar) bar.place(spot()); });
+  on(document, 'fullscreenchange', () => { if (bar) bar.place(spot()); });
+  // A page that is left may be kept by the browser and shown again on Back, exactly as it was. It is put away the
+  // way a page starts out, with dictation off: if dictation is on in the tab when the page comes back, the
+  // background worker says so.
+  on(window, 'pagehide', () => {
+    active = false;
+    reported = '';
+    watch(false);
+    if (bar) bar.remove();
+    bar = null;
+  });
 
   /* ---------- the text around the cursor ---------- */
   const CONTEXT = 300;
@@ -159,6 +193,8 @@
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return false;
     const range = sel.getRangeAt(0);
+    const at = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    if (!at || !at.isContentEditable) return false;   // a part that cannot be edited (a name chip, a quote): keys do nothing there either
     range.deleteContents();
     const node = document.createTextNode(text);
     range.insertNode(node);
@@ -252,9 +288,10 @@
       // What the browser typed is in the page when the command returns: nothing to wait for. An editor that took
       // the piece over works it in a moment later.
       settled = how === 'browser';
-      if (how === 'browser' || how === 'editor') continue;
-      // ProseMirror takes every Enter key, also where it makes no line break of it (a title, a one-line box).
-      if (how === 'key') {
+      if (how === 'browser') continue;
+      // An editor can take the line break and make none of it (a title, a one-line box); ProseMirror takes every
+      // Enter key. Look whether the cursor has really come to a new line.
+      if (how === 'key' || how === 'editor') {
         if (!(await redrawn(host))) return;
         settled = true;
         if (richAround(host).before !== before) continue;
@@ -262,6 +299,72 @@
       if (before && !/\s$/.test(before)) { typeText(host, ' '); settled = false; }   // no line break here: a space keeps the words apart
     }
   }
+  /* ---------- keeping the cursor in view ---------- */
+  /* Typing by hand makes the browser scroll the text box and the page to the cursor. The editing commands used
+     here do not, so it is done for them: by no more than what is needed, and not at all where the cursor shows. */
+  const scrolls = box => box.scrollHeight > box.clientHeight + 1 && /^(?:auto|scroll|overlay)$/.test(getComputedStyle(box).overflowY);
+  const outer = node => node.parentElement || (node.parentNode && node.parentNode.host) || null;   // out of a component too
+  /* How far to scroll so that the stretch top…bottom comes between from and to: as far as it fits, and never so
+     far that its other end leaves. */
+  const shift = (top, bottom, from, to) =>
+    (bottom > to && top > from ? Math.min(bottom - to, top - from) : top < from && bottom < to ? -Math.min(from - top, to - bottom) : 0);
+  /* The stretch of the window that holds the cursor's line: {top, bottom}, or null when that cannot be told. */
+  function cursorBox(el) {
+    if (isField(el)) {
+      let end = null;
+      try { end = el.selectionEnd; } catch (err) { /* this kind of input has no cursor position */ }
+      // A text box does not say where its cursor is on the screen. With nothing behind it, it is on the last line.
+      if (typeof end === 'number' && el.value.slice(end).trim()) return null;
+      el.scrollTop = el.scrollHeight;
+      if (el.tagName === 'INPUT') el.scrollLeft = getComputedStyle(el).direction === 'rtl' ? -el.scrollWidth : el.scrollWidth;
+      const r = el.getBoundingClientRect();
+      if (el.tagName === 'INPUT' || el.scrollHeight > el.clientHeight + 1) return {top: Math.max(r.top, r.bottom - 40), bottom: r.bottom};
+      // A box with room to spare: the last line is somewhere below the lines that were ended by hand (a long
+      // line is folded into several, and the box does not say into how many).
+      const style = getComputedStyle(el), line = parseFloat(style.lineHeight) || 1.2 * parseFloat(style.fontSize) || 20;
+      const lines = (el.value.match(/\n/g) || []).length;
+      return {top: Math.min(r.top + el.clientTop + (parseFloat(style.paddingTop) || 0) + lines * line, r.bottom - 40), bottom: r.bottom};
+    }
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const range = sel.getRangeAt(0).cloneRange();
+    range.collapse(false);
+    const rects = range.getClientRects();
+    if (rects.length) return rects[rects.length - 1];
+    // On an empty line the cursor has no box of its own: go by what stands before it.
+    const node = range.startContainer;
+    if (node.nodeType !== 1) return node.parentElement ? node.parentElement.getBoundingClientRect() : null;
+    const near = node.childNodes[range.startOffset - 1];
+    if (!near) return node.getBoundingClientRect();
+    const r = document.createRange();
+    r.selectNode(near);
+    const box = r.getBoundingClientRect();
+    return near.nodeName === 'BR' ? {top: box.bottom, bottom: box.bottom + (box.height || 20)} : box;
+  }
+  function reveal(el) {
+    const cursor = cursorBox(el);
+    if (!cursor) return;
+    let top = cursor.top, bottom = cursor.bottom;
+    const low = !!bar && !bar.above();   // the bar sits below the text and covers the bottom of the window
+    const floor = window.innerHeight - (low ? 84 : 0);
+    let box = isField(el) ? outer(el) : window.getSelection().getRangeAt(0).startContainer;
+    if (box && box.nodeType !== 1) box = outer(box);
+    // Every part of the page around the cursor that scrolls by itself, from the inside out…
+    for (; box && box !== document.documentElement && box !== document.scrollingElement; box = outer(box)) {
+      if (!scrolls(box)) continue;
+      const from = box.getBoundingClientRect().top + box.clientTop;
+      const by = shift(top - 4, bottom + 4, from, Math.min(from + box.clientHeight, Math.max(floor, from + 40)));
+      if (!by) continue;
+      const before = box.scrollTop;
+      box.scrollTo({top: before + by, behavior: 'instant'});
+      top -= box.scrollTop - before;
+      bottom -= box.scrollTop - before;
+    }
+    // …and then the window.
+    const by = shift(top - 24, bottom + (low ? 84 : 24), 0, window.innerHeight);
+    if (by) window.scrollBy({top: by, behavior: 'instant'});
+  }
+
   /* Types one finished phrase where the cursor is. ok: false means no text box has the cursor in this frame. */
   let typing = Promise.resolve();
   function insert(raw, lang) {
@@ -275,6 +378,12 @@
         if (chunk && field) typeIntoField(el, chunk);
         else if (chunk) await typeIntoRich(el, chunk);
         if (bar) bar.place(el);   // the text box may have grown or moved
+        if (chunk && target() === el) {
+          reveal(el);
+          // Scrolling the page can bring the bar down from the top of the window, onto the new line: then the
+          // page makes room for it there.
+          if (bar) { bar.place(el); reveal(el); }
+        }
       } catch (err) {
         console.warn('Amirus Dictator could not type here:', err);
       }
@@ -355,7 +464,9 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
     shadow.append(wrap);
 
     let phase = 'starting', hasTarget = true, held = false, lostAt = 0, waiting = 0, words = '', problem = '', timer = 0;
-    // Pressing the bar must not take the cursor out of the text box, and the page should not hear about it.
+    let wanted = false;   // the bar is meant to be in the page
+    // Pressing the bar must not take the cursor out of the text box, and the page's own click handlers are not
+    // to act on it. (One that listens on the way down still sees a press on the bar's element.)
     ['mousedown', 'pointerdown'].forEach(type => root.addEventListener(type, e => { e.preventDefault(); e.stopPropagation(); }));
     ['click', 'mouseup', 'pointerup', 'dblclick'].forEach(type => root.addEventListener(type, e => e.stopPropagation()));
     lang.addEventListener('click', () => send({type: 'toggle-language'}));
@@ -389,23 +500,50 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
       text.classList.toggle('words', showWords);
       text.scrollLeft = showWords ? text.scrollWidth : 0;   // a long phrase shows its newest words
     }
+    /* The element the bar lives in: beside <body>, out of the page's own layout. But a dialog that covers the
+       page, or a part of it shown full screen, is drawn above everything else and (the dialog) leaves the rest
+       dead to the mouse: then the bar goes inside it. */
+    const HOLDS = /^(?:DIALOG|DIV|SECTION|ARTICLE|MAIN|FORM|ASIDE|BODY)$/;   // (a full-screen video shows no children)
+    function home(el) {
+      const full = document.fullscreenElement;
+      for (let n = el; n; n = n.parentNode || n.host) {
+        if (n.nodeType === 1 && (n === full || (n.tagName === 'DIALOG' && n.matches(':modal')))) return n;
+      }
+      return full && HOLDS.test(full.tagName) ? full : document.documentElement;
+    }
     function show() {
-      if (!host.isConnected) document.documentElement.append(host);   // beside <body>, out of the page's own layout
+      wanted = true;
       place(spot());
       requestAnimationFrame(() => root.classList.add('show'));
     }
     function hide() {
+      wanted = false;
       clearTimeout(timer);
       root.classList.remove('show');
       timer = setTimeout(() => host.remove(), 240);
     }
-    /* Sits at the bottom of the window, or at the top when the text box itself is down there. */
+    /* Would the middle of the bar, at this height of the window, lie on a text box of the page? */
+    function onTextBox(y) {
+      const x = window.innerWidth / 2;
+      let under = document.elementsFromPoint(x, y).find(node => node !== host);
+      for (let root = under && inside(under); root; root = inside(under)) {   // into components
+        const deeper = root.elementFromPoint(x, y);
+        if (!deeper || deeper === under) break;
+        under = deeper;
+      }
+      return !!editable(under);
+    }
+    /* Sits at the bottom of the window, or at the top when the text box itself is down there. While no text box
+       has the cursor, it keeps off one that it would cover: that may be the very box the user is about to click
+       into (the message box of a chat page). */
     function place(el) {
+      const parent = home(el);
+      if (wanted && parent && host.parentNode !== parent) parent.append(host);
       let up = false;
       if (el) {
         const r = el.getBoundingClientRect(), height = window.innerHeight;
         up = r.bottom > height - 84 && r.top < height && r.top > 80;
-      }
+      } else up = onTextBox(window.innerHeight - 45) && !onTextBox(39);
       wrap.classList.toggle('top', up);
     }
 
@@ -434,8 +572,9 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
       },
       redraw: draw,
       place: place,
+      above: () => wrap.classList.contains('top'),
       close() { if (phase !== 'error') hide(); },
-      remove() { clearTimeout(timer); host.remove(); }
+      remove() { wanted = false; clearTimeout(timer); host.remove(); }
     };
   }
 
@@ -443,12 +582,13 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
   function onMessage(msg, sender, reply) {
     if (!msg || msg.to !== 'content' || sender.id !== chrome.runtime.id) return undefined;
     switch (msg.type) {
-      case 'ping': reply({ok: true}); break;
+      case 'ping': reply({ok: PAGE, active: active}); break;
       case 'where': reply({holder: !target() && !!spot()}); break;
       case 'final': insert(msg.text, msg.lang).then(reply, () => reply({ok: true})); return true;   // answers when typed
       case 'state': {
         const was = active;
         active = msg.phase !== 'idle';
+        watch(active);
         if (active) report(!was);   // say where the cursor is as dictation starts
         if (!TOP) break;
         if (active) { bar = bar || makeBar(); bar.state(msg); }
@@ -477,12 +617,25 @@ button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
   cleanup.push(() => chrome.storage.onChanged.removeListener(onStorage));
   Ext.getSettings().then(got => { settings = got; if (bar) bar.redraw(); }, () => {});
 
+  /* While dictation is on here, look once a second whether the extension is still there. One that is updated,
+     reloaded or switched off leaves this copy behind without a word, with its bar saying "Listening…"; the copy
+     that comes with the new one lives apart from it and never sees it. The same look puts the bar back where a
+     page has taken it out. */
+  let watching = 0;
+  function watch(yes) {
+    if (!yes) { clearInterval(watching); watching = 0; return; }
+    if (!watching) watching = setInterval(() => {
+      if (!alive()) destroy();
+      else if (bar) bar.place(spot());
+    }, 1000);
+  }
   function destroy() {
     active = false;
+    watch(false);
     cleanup.splice(0).forEach(undo => { try { undo(); } catch (err) { /* the extension is already gone */ } });
     if (bar) bar.remove();
     bar = null;
-    if (window[KEY] && window[KEY].destroy === destroy) delete window[KEY];
+    delete window[KEY];
   }
-  window[KEY] = {alive: alive, destroy: destroy};
+  window[KEY] = true;
 })();

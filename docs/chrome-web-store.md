@@ -70,7 +70,7 @@ typing in.
 | `offscreen` | Speech recognition needs a document, which a service worker does not have. An offscreen document runs the browser’s speech recognizer while dictation is on and is closed when it stops. |
 | `storage` | Saves the user’s settings (language, accent, punctuation options, their list of corrections) in the browser. |
 | `contextMenus` | Adds “Dictate here with Amirus Dictator” to the right-click menu of text boxes. |
-| Host permission `<all_urls>` (optional) | Not granted at install. The user can turn on “Allow on all websites” in the settings; dictation then follows them when they switch tabs, and can reach text boxes that a page shows in a frame from another site. Without it the extension works with `activeTab` alone. Even with it, nothing is injected into a page unless dictation is on. |
+| Host permission `<all_urls>` (optional) | Not granted at install. The user can turn on “Allow on all websites” in the settings; dictation then goes with them to other tabs, windows and sites, and can reach text boxes that a page shows in a frame from another site. Without it the extension works with `activeTab` alone. Even with it, nothing is injected into a page unless dictation is on. |
 
 **Remote code:** No. All code is in the package; nothing is loaded or evaluated from the network.
 

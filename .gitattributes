@@ -1,0 +1,6 @@
+# Text files have the same line ends on every computer. The extension's zip is built from the files in
+# extension/ and core/ byte for byte, and a test compares the two: with Windows line ends in a checkout that
+# test would fail there, and a zip rebuilt there would be turned down by the checks on GitHub.
+* text=auto eol=lf
+# Windows runs this one itself.
+*.cmd text eol=crlf

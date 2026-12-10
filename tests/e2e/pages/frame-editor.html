@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<title>An editor whose text box is a frame</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; max-width: 640px; }
+  input, textarea { display: block; width: 100%; margin: 6px 0 18px; padding: 8px; font: inherit; border: 1px solid #999; border-radius: 6px; }
+  iframe { width: 100%; height: 120px; border: 1px solid #999; }
+</style>
+</head>
+<body>
+<h1>An editor whose text box is a frame</h1>
+<label>Password <input id="secret" type="password"></label>
+<label>Notes <textarea id="area" rows="3"></textarea></label>
+<p><button id="like" type="button">Like</button></p>
+<p>The frame below is the text box of an editor, as in the classic mode of TinyMCE. With <code>?other</code> in the
+address it comes from another site and only pretends to be a text box.</p>
+<iframe id="editor" title="Editor"></iframe>
+<script src="frame-editor.js"></script>
+</body>
+</html>

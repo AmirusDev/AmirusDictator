@@ -52,6 +52,7 @@ Chromium browsers, where dictation depends on that browser’s own speech servic
 **Use it:** click into a text box on any page and press `Alt` `Shift` `D`, or click the extension’s button. A small
 bar shows what it hears; the words go in at the cursor. Press the shortcut again to stop. `Alt` `Shift` `L`
 switches language. You can also right-click a text box and choose **Dictate here with Amirus Dictator**.
+Dictation also stops when you go to another tab or window, or to another site in the same tab.
 
 It works in ordinary text boxes, text areas and rich-text editors (the `contenteditable` kind that most mail and
 chat sites use). Large sites build their text boxes on editors that keep the text themselves, so the extension
@@ -74,7 +75,7 @@ It cannot type on Chrome’s own pages, in PDFs, or in editors that draw their o
 | `offscreen` | Chrome needs a hidden page of the extension to hold the microphone while you dictate |
 | `storage` | Your settings, kept in the browser |
 | `contextMenus` | The right-click entry |
-| All websites (optional, off by default) | Only if you switch on **Allow on all websites**: dictation then follows you from tab to tab and reaches text boxes that a page shows from another site |
+| All websites (optional, off by default) | Only if you switch on **Allow on all websites**: dictation then goes with you to other tabs, windows and sites, and reaches text boxes that a page shows from another site |
 
 It has no access to any site until you start dictation there, and it sends nothing anywhere: there is no network
 code in it, which `tests/unit/extension.test.js` checks. See [Privacy](https://amirusdev.github.io/AmirusDictator/privacy.html).
@@ -182,9 +183,9 @@ One test runs Chrome’s own recognizer inside the extension, to see that Chrome
 also run the Android app’s copy of the text clean-up (`TextFix.java`) against the same phrases as the web one,
 when a JDK is installed.
 
-`npm run test:editors` dictates through the extension into ten rich-text editors, each set up as a document and
-again as a chat box where Enter sends. It asks the editor itself what text it holds, checks that nothing was
-sent, and then goes on typing by hand. The editors come from npm at the versions in
+`npm run test:editors` dictates through the extension into ten rich-text editors in nineteen set-ups: most of
+them once as a document and once as a chat box where Enter sends. It asks the editor itself what text it holds,
+checks that nothing was sent, and then goes on typing by hand. The editors come from npm at the versions in
 `tests/editors/package-lock.json`; `tests/e2e/pages/editors.js` has a small stand-in for each way they follow
 typing, so the everyday tests cover the same ground without them.
 

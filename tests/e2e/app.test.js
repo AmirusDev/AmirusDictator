@@ -21,6 +21,8 @@ const status = page => page.locator('#status').textContent();
 const notice = page => page.locator('#notice').evaluate(el => (el.hidden ? '' : el.textContent.trim()));
 const toast = page => page.locator('#toast').evaluate(el => (el.classList.contains('show') ? el.textContent.trim() : ''));
 const pressed = page => page.locator('#mic').getAttribute('aria-pressed');
+/* Puts the cursor at the end of the text, as a click behind the last word would. */
+const toEnd = page => page.locator('#text').evaluate(el => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
 
 test('opens clean: no errors, an empty page and a mic that says what it does', async t => {
   const { page, problems } = await open(t);
@@ -111,12 +113,36 @@ test('a mark spoken after a pause takes the place of the one the pause got by it
   await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো?');
   await page.click('#undo');
   await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো।', 'Undo gives the automatic mark back');
+  await voice.say('প্রশ্নবোধক চিহ্ন');     // …as the automatic mark it was: said again, the spoken mark takes its place again
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো?');
+});
 
-  // A mark the writer typed is theirs: a spoken one is added to it, not put in its place.
-  await page.locator('#text').press('End');
+test('only the mark the pause itself added makes way, and only where the cursor is', async t => {
+  const { page } = await open(t);
+  const voice = speech(page);
+  await page.click('#mic');
+  // A mark the writer typed in its place is theirs: a spoken one is added to it.
+  await voice.say('আমি আজ স্কুলে যাব');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব।');
+  await toEnd(page);
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('!');
+  await voice.say('কমা তুমি থাকো');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব!, তুমি থাকো।');
+  // So is what the writer typed behind the automatic mark.
   await page.keyboard.type(' ইত্যাদি.');
   await voice.say('কমা আরও আছে');
-  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো। ইত্যাদি., আরও আছে।');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব!, তুমি থাকো। ইত্যাদি., আরও আছে।');
+
+  // A phrase put in front of other words gets its mark there. A mark spoken later with the cursor at the end
+  // of the text belongs to the end.
+  await page.locator('#text').fill('শেষ কথা');
+  await page.locator('#text').evaluate(el => el.setSelectionRange(0, 0));
+  await voice.say('প্রথম কথা');
+  await becomes(() => text(page), 'প্রথম কথা। শেষ কথা');
+  await toEnd(page);
+  await voice.say('কমা তাই না');
+  await becomes(() => text(page), 'প্রথম কথা। শেষ কথা, তাই না।');
 });
 
 test('keyboard: Ctrl+Space is the mic, Ctrl+Shift+L is the language', async t => {
@@ -348,6 +374,11 @@ test('Copy where the browser has no clipboard API: the cursor stays where it was
   await matches(() => toast(page), /^(?:Copied|Could not copy)/);
   assert.deepEqual(await page.locator('#text').evaluate(el => [el.selectionStart, el.selectionEnd, document.activeElement === el]), [13, 13, false],
     'copying the old way selects everything for a moment; the cursor is put back');
+  // Pressed from the keyboard, the button still has the focus afterwards.
+  await page.locator('#copy').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'copy');
+  assert.deepEqual(await page.locator('#text').evaluate(el => [el.selectionStart, el.selectionEnd]), [13, 13]);
   await page.click('#mic');
   await voice.say('মাঝখানে');
   await becomes(() => text(page), 'প্রথম বাক্য। মাঝখানে। দ্বিতীয় বাক্য।');
@@ -450,9 +481,10 @@ test('two tabs: a tab that missed what the other one saved never puts its old co
   const newer = await context.newPage();
   await newer.goto(app.url);
   await becomes(() => text(newer), 'old text');
-  await newer.locator('#text').press('End');
+  await toEnd(newer);
   await newer.keyboard.type(' and a long dictation in the newer tab');
   await becomes(() => saved(newer), 'old text and a long dictation in the newer tab');
+  await newer.locator('#lang label', { hasText: 'English' }).click();
   assert.equal(await text(older), 'old text', 'the sleeping tab has not heard of it');
 
   // The old tab goes into the background without having been changed: it has nothing to save.
@@ -469,8 +501,10 @@ test('two tabs: a tab that missed what the other one saved never puts its old co
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await becomes(() => text(older), 'old text and a long dictation in the newer tab');
+  await holds(() => older.locator('#lang input[value="en"]').isChecked(), 'the language chosen meanwhile, too');
 
   // Closed while it is behind once more: the newer text stays.
+  await toEnd(newer);
   await newer.keyboard.type('. More');
   await becomes(() => saved(newer), 'old text and a long dictation in the newer tab. More');
   assert.equal(await text(older), 'old text and a long dictation in the newer tab');
@@ -510,6 +544,65 @@ test('a browser without <dialog> (Safari before 15.4): the page is whole, and th
   assert.deepEqual(problems, []);
 });
 
+test('two tabs: a tab that took its own change back catches up with the other tab', async t => {
+  const { page } = await open(t, { storage: { 'ad.text': 'shopping list' } });
+  // A letter is typed here; before this tab has saved it, the other tab saves its text; then the letter is
+  // deleted again. (All inside the 0.4 s a tab waits before it saves: played in one go, so that it always is.)
+  await page.locator('#text').evaluate(el => {
+    const type = value => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    type('shopping listx');
+    const theirs = JSON.stringify('shopping list\nmilk and eggs, dictated in the other tab');
+    localStorage.setItem('ad.text', theirs);
+    window.dispatchEvent(new window.StorageEvent('storage', { key: 'ad.text', newValue: theirs, storageArea: localStorage }));
+    type('shopping list');
+  });
+  assert.equal(await text(page), 'shopping list', 'its own change is not thrown away while it lasts');
+  await becomes(() => text(page), 'shopping list\nmilk and eggs, dictated in the other tab');
+  await page.locator('#text').pressSequentially(' and bread');
+  await becomes(() => page.evaluate(() => JSON.parse(localStorage.getItem('ad.text'))), 'shopping list\nmilk and eggs, dictated in the other tab and bread');
+});
+
+test('two tabs: what is typed in the other tab does not use up this tab\'s Undo', async t => {
+  const { page, context } = await open(t);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('ad.text')));
+  await page.locator('#text').fill('my own text');
+  await becomes(saved, 'my own text');
+  await page.click('#clear');   // by mistake, and the Undo message is missed
+  await becomes(saved, '');
+  const other = await context.newPage();
+  await other.goto(app.url);
+  await becomes(() => status(other), 'Ready');
+  // A tab that is typed in saves again and again: seventy times here.
+  await other.locator('#text').evaluate(el => {
+    for (let i = 1; i <= 70; i++) {
+      el.value += i + ' ';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      window.dispatchEvent(new Event('pagehide'));   // saves at once, as leaving the page does
+    }
+  });
+  await matches(() => text(page), / 70 $/);
+  await page.click('#undo');
+  assert.equal(await text(page), 'my own text');
+});
+
+test('back from another page: the language switch shows the language chosen meanwhile, and works', async t => {
+  const { page, context } = await open(t);
+  await page.goto(app.url + 'privacy.html');
+  const other = await context.newPage();
+  await other.goto(app.url);
+  await other.locator('#lang label', { hasText: 'English' }).click();
+  await becomes(() => other.evaluate(() => JSON.parse(localStorage.getItem('ad.settings')).lang), 'en');
+  await other.close();
+
+  await page.goBack();
+  await becomes(() => status(page), 'Ready');
+  await holds(() => page.locator('#lang input[value="en"]').isChecked());
+  await page.locator('#lang label', { hasText: 'বাংলা' }).click();
+  await becomes(() => page.evaluate(() => JSON.parse(localStorage.getItem('ad.settings')).lang), 'bn');
+  await page.click('#mic');
+  await becomes(() => status(page), 'Listening · বাংলা');
+});
+
 test('the privacy page and the not-found page open and link home', async t => {
   const privacy = await open(t, { path: 'privacy.html' });
   assert.match(await privacy.page.locator('h1').textContent(), /Privacy/);
@@ -540,7 +633,9 @@ test('storage that refuses to save is reported once, and dictation carries on', 
   await voice.say('এটা সেভ হবে না');
   await becomes(() => text(page), 'এটা সেভ হবে না।');
   await matches(() => notice(page), /^This browser is not saving your text/);
+  await page.click('#noticeClose');
   await voice.say('তবুও লেখা চলে');
   await becomes(() => text(page), 'এটা সেভ হবে না। তবুও লেখা চলে।');
-  await pause(100);
+  await pause(700);   // longer than the page waits before it tries to save again
+  assert.equal(await notice(page), '', 'said once, not after every phrase');
 });

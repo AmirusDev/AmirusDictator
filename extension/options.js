@@ -104,8 +104,8 @@
     chrome.permissions.contains(EVERYWHERE).then(yes => {
       follow.checked = yes;
       $('followNote').textContent = yes
-        ? 'On: dictation follows you from tab to tab, and reaches text boxes that a page shows from another site. The extension still does nothing on a page until dictation is on there.'
-        : 'Off: the extension can only touch the page you start dictation on, and dictation stops when you switch tabs. On: it follows you from tab to tab, and reaches text boxes that a page shows from another site. Chrome asks you to confirm.';
+        ? 'On: dictation goes with you to other tabs, windows and sites, and reaches text boxes that a page shows from another site. The extension still does nothing on a page until dictation is on there.'
+        : 'Off: the extension can only touch the page you start dictation on, and dictation stops when you go to another tab, window or site. On: it goes with you, and reaches text boxes that a page shows from another site. Chrome asks you to confirm.';
     }, () => {});
   }
   follow.addEventListener('change', () => {
