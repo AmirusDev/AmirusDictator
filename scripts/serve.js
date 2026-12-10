@@ -17,15 +17,18 @@ const TYPES = {
 
 const PREFIX = '/AmirusDictator';
 
-/* Serves `root` (the repository by default) and resolves with {server, port, url}. Port 0 picks a free one. */
-function startServer({ port = 5173, root = path.resolve(__dirname, '..'), host = '127.0.0.1' } = {}) {
+/* Serves `root` (the repository by default) and resolves with {server, port, url}. Port 0 picks a free one.
+   before(req, res, pathname) is for tests: it may hold a request back (by returning a promise) or answer it itself
+   (by returning true). */
+function startServer({ port = 5173, root = path.resolve(__dirname, '..'), host = '127.0.0.1', before } = {}) {
   const base = path.resolve(root);
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     let pathname;
     try { pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname); }
     catch { res.writeHead(400).end('Bad request'); return; }
     // The site lives at /AmirusDictator/ on GitHub Pages; accept that prefix here too so absolute links work.
     if (pathname === PREFIX || pathname.startsWith(PREFIX + '/')) pathname = pathname.slice(PREFIX.length) || '/';
+    if (before && await before(req, res, pathname)) return;
     let file = path.normalize(path.join(base, pathname));
     if (file !== base && !file.startsWith(base + path.sep)) { res.writeHead(403).end('Forbidden'); return; }
     let stat;

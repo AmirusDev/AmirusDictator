@@ -1,5 +1,5 @@
 /* Amirus Dictator web app. Colors, type and motion values come from core/tokens.css.
-   Written to work back to Safari 15 on iPhone: newer features (dvh, @starting-style, :has) are only ever extras. */
+   Written to work back to Safari 14.5 on iPhone: newer features (<dialog>, dvh, @starting-style) are only ever extras. */
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -13,7 +13,7 @@ html {
 }
 body {
   margin: 0;
-  height: 100vh;
+  height: 100%;     /* Safari before 15.4 has no dvh; its 100vh is taller than the page while the toolbar shows */
   height: 100dvh;
   overflow: hidden;
   display: flex;
@@ -381,6 +381,7 @@ html.hearing .mic[aria-pressed="true"]::after { animation-delay: .5s; }
   transition: opacity .18s var(--ease-out), transform .18s var(--ease-out);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* Once the message has faded, its button must be gone for the keyboard and for screen readers too. */
 .toast button {
   margin: -5px -10px -5px 0;
   padding: 5px 12px;
@@ -391,8 +392,10 @@ html.hearing .mic[aria-pressed="true"]::after { animation-delay: .5s; }
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 2px;
+  visibility: hidden;
+  transition: visibility 0s .18s;
 }
-.toast.show button { pointer-events: auto; }
+.toast.show button { pointer-events: auto; visibility: visible; transition-delay: 0s; }
 
 /* ---------- settings ---------- */
 .panel {
@@ -425,8 +428,10 @@ html.hearing .mic[aria-pressed="true"]::after { animation-delay: .5s; }
 .panel::backdrop { background: rgb(0 0 0 / 0); transition: background-color .2s ease, overlay .2s allow-discrete, display .2s allow-discrete; }
 .panel[open]::backdrop { background: var(--scrim); }
 @starting-style { .panel[open]::backdrop { background: rgb(0 0 0 / 0); } }
-/* Browsers without <dialog> (Safari before 15.4): a plain fixed panel. */
-.panel.fallback[open] { position: fixed; z-index: 9; top: 0; right: 0; bottom: 0; }
+/* Browsers without <dialog> (Safari before 15.4) do not hide a closed one by themselves, and show an open one
+   as a plain fixed panel. */
+.panel:not([open]) { display: none; }
+.panel.fallback[open] { position: fixed; z-index: 9; top: 0; right: 0; bottom: 0; height: auto; }
 
 .panel-head {
   flex: none;
@@ -602,6 +607,7 @@ html.mini .top, html.mini .stage, html.mini .dock, html.mini .toast { display: n
   font-size: var(--small);
   line-height: 18px;
 }
+.float-interim.note { justify-content: flex-start; color: var(--ink); }   /* a notice is read from its first words */
 .chip {
   align-self: flex-start;
   height: 30px;

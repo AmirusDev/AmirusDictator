@@ -55,6 +55,16 @@ test('a word the recognizer is still changing is not typed', () => {
   assert.equal(s.typed(), 'I want to write a letter to you.');
 });
 
+test('a command is recognized whichever way the recognizer spells its letters', () => {
+  // য় can arrive as one character (U+09DF) or as য followed by a dot below (U+09AF U+09BC).
+  for (const first of ['বিস্ম\u09DF', 'বিস্ম\u09AF\u09BC']) {
+    const s = setup();
+    speak(s.typer, 'কী সুন্দর ' + first + ' চিহ্ন আমি খুব খুশি', 'bn');
+    s.typer.final('কী সুন্দর ' + first + ' চিহ্ন আমি খুব খুশি', 'bn');
+    assert.equal(s.typed(), 'কী সুন্দর! আমি খুব খুশি?', JSON.stringify(first));
+  }
+});
+
 test('live typing never stops between the two words of a spoken command', () => {
   const s = setup();
   s.typer.interim('first line new line second', 'en');

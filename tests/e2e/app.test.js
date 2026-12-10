@@ -98,6 +98,27 @@ test('spoken punctuation, new lines and paragraphs', async t => {
   await becomes(() => text(page), 'প্রথম লাইন\nদ্বিতীয় লাইন।\n\nতৃতীয়।');
 });
 
+test('a mark spoken after a pause takes the place of the one the pause got by itself', async t => {
+  const { page } = await open(t);
+  const voice = speech(page);
+  await page.click('#mic');
+  await voice.say('আমি আজ স্কুলে যাব');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব।');
+  await voice.say('দাঁড়ি');                 // the mark is there already: nothing to add
+  await voice.say('কমা তুমি থাকো');          // another mark: the automatic one makes way for it
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো।');
+  await voice.say('প্রশ্নবোধক চিহ্ন');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো?');
+  await page.click('#undo');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো।', 'Undo gives the automatic mark back');
+
+  // A mark the writer typed is theirs: a spoken one is added to it, not put in its place.
+  await page.locator('#text').press('End');
+  await page.keyboard.type(' ইত্যাদি.');
+  await voice.say('কমা আরও আছে');
+  await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো। ইত্যাদি., আরও আছে।');
+});
+
 test('keyboard: Ctrl+Space is the mic, Ctrl+Shift+L is the language', async t => {
   const { page } = await open(t);
   const voice = speech(page);
@@ -109,6 +130,23 @@ test('keyboard: Ctrl+Space is the mic, Ctrl+Shift+L is the language', async t =>
   assert.ok(await page.locator('#lang input[value="en"]').isChecked(), 'the language switch in the header follows');
   await page.keyboard.press('Control+Space');
   await becomes(() => status(page), 'Ready');
+
+  // A key that is held down repeats. Only the press itself counts, or the mic would flicker on and off.
+  const starts = async () => (await voice.log()).filter(entry => entry.call === 'start').length;
+  const before = await starts();
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await becomes(() => status(page), 'Listening · English');
+  await page.keyboard.down('Shift');
+  for (let i = 0; i < 4; i++) await page.keyboard.down('KeyL');
+  await page.keyboard.up('KeyL');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Control');
+  await becomes(() => status(page), 'Listening · বাংলা');
+  await pause(150);
+  assert.equal(await status(page), 'Listening · বাংলা');
+  assert.equal(await starts() - before, 2, 'one session for the press of the mic key, one more for the new language');
 });
 
 test('stopping keeps the words that were still being heard', async t => {
@@ -178,6 +216,14 @@ test('Undo goes back one phrase at a time; Clear can be undone from its message'
   await becomes(() => toast(page), 'ClearedUndo');
   await page.click('#toastAction');
   assert.equal(await text(page), 'keep me');
+
+  // Once a message has faded, its button is out of reach of the keyboard and of screen readers as well.
+  await page.click('#clear');
+  await becomes(() => toast(page), 'ClearedUndo');
+  await page.locator('#toast').evaluate(el => el.classList.remove('show'));   // what happens by itself after six seconds
+  await holds(() => page.locator('#toastAction').evaluate(el => getComputedStyle(el).visibility === 'hidden'));
+  await page.locator('#toastAction').evaluate(el => el.focus());
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'toastAction');
 });
 
 test('the text and the settings are still there after closing and reopening', async t => {
@@ -230,6 +276,31 @@ test('settings: theme, text size and the switches that depend on Auto-correct', 
   assert.deepEqual(await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('ad.settings')); return [s.theme, s.fontSize, s.autocorrect]; }), ['dark', 26, true]);
 });
 
+test('settings close with a click beside them, but not when a drag from inside ends out there', async t => {
+  const { page } = await open(t);
+  const settings = page.locator('#settings');
+  const opened = async () => {
+    await page.click('#openSettings');
+    await holds(() => settings.isVisible());
+    await settings.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  };
+  await opened();
+  const field = page.locator('[data-key="replacements"]');
+  await field.fill('whats app = WhatsApp');
+  const box = await field.boundingBox();
+  // Selecting the text backwards, the mouse easily ends up on the dimmed page beside the panel.
+  await page.mouse.move(box.x + box.width - 10, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(120, box.y + 14, { steps: 5 });
+  await page.mouse.up();
+  await pause(250);
+  assert.ok(await settings.isVisible(), 'still open');
+  assert.equal(await field.inputValue(), 'whats app = WhatsApp');
+
+  await page.mouse.click(120, 300);
+  await holds(() => settings.isHidden(), 'a click on the dimmed page closes them');
+});
+
 test('settings change what is written: digits, auto punctuation, my corrections', async t => {
   const { page } = await open(t);
   const voice = speech(page);
@@ -264,6 +335,22 @@ test('Copy puts the whole text on the clipboard', { skip: ENGINE !== 'chromium' 
   await page.click('#copy');
   await becomes(() => toast(page), 'Copied');
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'বাংলা and English');
+});
+
+test('Copy where the browser has no clipboard API: the cursor stays where it was', async t => {
+  const { page } = await open(t, {
+    storage: { 'ad.text': 'প্রথম বাক্য। দ্বিতীয় বাক্য।' },
+    init: () => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); },
+  });
+  const voice = speech(page);
+  await page.locator('#text').evaluate(el => { el.focus(); el.setSelectionRange(13, 13); el.blur(); });
+  await page.click('#copy');
+  await matches(() => toast(page), /^(?:Copied|Could not copy)/);
+  assert.deepEqual(await page.locator('#text').evaluate(el => [el.selectionStart, el.selectionEnd, document.activeElement === el]), [13, 13, false],
+    'copying the old way selects everything for a moment; the cursor is put back');
+  await page.click('#mic');
+  await voice.say('মাঝখানে');
+  await becomes(() => text(page), 'প্রথম বাক্য। মাঝখানে। দ্বিতীয় বাক্য।');
 });
 
 test('Save downloads the text as a file', async t => {
@@ -301,6 +388,15 @@ test('when dictation cannot run, the page says why and what to do', async t => {
   await becomes(() => status(page), 'Ready');
 });
 
+test('with "Keep listening" off, a speech service that cannot be reached is explained, not just switched off', async t => {
+  const { page } = await open(t, { storage: { 'ad.settings': { keepListening: false } } });
+  const voice = speech(page);
+  await page.click('#mic');
+  await voice.error('network');
+  await matches(() => notice(page), /^The speech service could not be reached\./);
+  assert.equal(await pressed(page), 'false');
+});
+
 test('Microsoft Edge: when its speech service keeps failing, the page names it and suggests Chrome', async t => {
   const edge = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0';
   const { page } = await open(t, { context: { userAgent: edge } });
@@ -329,6 +425,7 @@ test('two tabs: the other tab follows the text and the settings', async t => {
   const other = await context.newPage();
   await other.goto(app.url);
   await becomes(() => status(other), 'Ready');
+  await other.click('#text');   // the cursor stays in its text box while the tab is in the background
 
   const voice = speech(page);
   await page.bringToFront();
@@ -338,6 +435,79 @@ test('two tabs: the other tab follows the text and the settings', async t => {
   await page.click('#mic');
   await becomes(() => text(other), 'Written in the first tab.');
   await holds(() => other.locator('#lang input[value="en"]').isChecked());
+});
+
+test('two tabs: a tab that missed what the other one saved never puts its old copy over it', async t => {
+  const { page: older, context } = await open(t, {
+    storage: { 'ad.text': 'old text' },
+    // A tab the browser has put to sleep hears nothing from the other tabs. This switch stands for the sleep.
+    init: () => { window.addEventListener('storage', e => { if (window.__asleep) e.stopImmediatePropagation(); }, true); },
+  });
+  const saved = page => page.evaluate(() => JSON.parse(localStorage.getItem('ad.text')));
+  await older.click('#text');
+  await older.evaluate(() => { window.__asleep = true; });
+
+  const newer = await context.newPage();
+  await newer.goto(app.url);
+  await becomes(() => text(newer), 'old text');
+  await newer.locator('#text').press('End');
+  await newer.keyboard.type(' and a long dictation in the newer tab');
+  await becomes(() => saved(newer), 'old text and a long dictation in the newer tab');
+  assert.equal(await text(older), 'old text', 'the sleeping tab has not heard of it');
+
+  // The old tab goes into the background without having been changed: it has nothing to save.
+  await older.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  assert.equal(await saved(newer), 'old text and a long dictation in the newer tab');
+
+  // Looked at again, it catches up with what it missed.
+  await older.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await becomes(() => text(older), 'old text and a long dictation in the newer tab');
+
+  // Closed while it is behind once more: the newer text stays.
+  await newer.keyboard.type('. More');
+  await becomes(() => saved(newer), 'old text and a long dictation in the newer tab. More');
+  assert.equal(await text(older), 'old text and a long dictation in the newer tab');
+  await older.close();
+  await pause(250);
+  assert.equal(await saved(newer), 'old text and a long dictation in the newer tab. More');
+  assert.equal(await text(newer), 'old text and a long dictation in the newer tab. More');
+});
+
+test('a browser without <dialog> (Safari before 15.4): the page is whole, and the settings open as a plain panel', async t => {
+  const { page, problems } = await open(t, {
+    // Such a browser takes <dialog> for an unknown element: it has no showModal(), and nothing hides it while closed.
+    prepare: context => context.route(app.url, async route => {
+      const response = await route.fetch();
+      const html = (await response.text()).replace(/<dialog\b/g, '<x-dialog').replace(/<\/dialog>/g, '</x-dialog>');
+      await route.fulfill({ response, body: html });
+    }),
+  });
+  const settings = page.locator('#settings');
+  assert.equal(await settings.evaluate(el => el.tagName), 'X-DIALOG');
+  assert.ok(await settings.isHidden(), 'the closed settings take no room');
+  const view = page.viewportSize();
+  const area = await page.locator('#text').boundingBox(), mic = await page.locator('#mic').boundingBox();
+  assert.ok(area.height > view.height / 3, `the text area has its room (${area.height}px of ${view.height})`);
+  assert.ok(mic.y > view.height / 2, 'the mic sits at the bottom');
+
+  await page.click('#openSettings');
+  await holds(() => settings.isVisible());
+  assert.equal(await settings.evaluate(el => getComputedStyle(el).position), 'fixed');
+  const panel = await settings.boundingBox();
+  assert.ok(panel.y >= 0 && panel.y + panel.height <= view.height + 0.5, 'the panel fits the window');
+  await page.locator('#settings label', { hasText: 'Dark' }).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await page.click('#closeSettings');
+  await holds(() => settings.isHidden());
+  assert.ok((await page.locator('#text').boundingBox()).height > view.height / 3);
+  assert.deepEqual(problems, []);
 });
 
 test('the privacy page and the not-found page open and link home', async t => {

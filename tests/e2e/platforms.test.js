@@ -190,6 +190,28 @@ test('iPhone: when the keyboard covers the page, the app shrinks to what is visi
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-h')), '');
 });
 
+test('zooming in with two fingers does not switch to the compact layout', { skip: noMobile }, async t => {
+  const { page } = await open(t, {
+    context: phone('iPhone 14'),
+    // A pinch zoom leaves the page as it is and only reports a smaller "visual viewport" with a scale. Do the same.
+    init: () => {
+      let scale = 1;
+      const view = new EventTarget();
+      for (const key of ['offsetTop', 'offsetLeft', 'pageTop', 'pageLeft']) view[key] = 0;
+      Object.defineProperty(view, 'scale', { get: () => scale });
+      Object.defineProperty(view, 'width', { get: () => window.innerWidth / scale });
+      Object.defineProperty(view, 'height', { get: () => window.innerHeight / scale });
+      Object.defineProperty(window, 'visualViewport', { get: () => view, configurable: true });
+      window.__pinch = factor => { scale = factor; view.dispatchEvent(new Event('resize')); };
+    },
+  });
+  const look = () => page.evaluate(() => [document.documentElement.className.replace(/\s+/g, ' ').trim(), document.getElementById('mic').offsetHeight]);
+  const before = await look();
+  await page.evaluate(() => window.__pinch(2));
+  await pause(100);
+  assert.deepEqual(await look(), before, 'someone who zooms in to see better does not get smaller controls');
+});
+
 test('Android: one phrase per session, Share, and the Android app first', { skip: noMobile }, async t => {
   const { page, problems } = await open(t, { context: phone('Pixel 7'), init: fakeShare });
   const voice = speech(page);
@@ -284,7 +306,7 @@ test('Windows helper', async t => {
 
   await t.test('a failure in the mic window is reported, so the helper keeps the window up to be read', async t => {
     helper.forget();
-    const { page } = await open(t, { query: '?mini=1', context: windows });
+    const { page } = await open(t, { query: '?mini=1', context: { userAgent: WINDOWS, viewport: { width: 340, height: 168 } } });
     const voice = speech(page);
     await holds(() => helper.listeners === 1);
     await voice.refuse('not-allowed');
@@ -292,6 +314,29 @@ test('Windows helper', async t => {
     await becomes(() => helper.sent('/state?mini=1').slice(-1), ['error']);
     assert.equal(await page.locator('#fs').textContent(), 'Needs attention');
     await matches(() => page.locator('#fi').textContent(), /^The microphone is blocked/);
+    // The strip holds two lines of the helper's small window. A message is longer: it is read from its first
+    // words, which say what happened, and the whole of it is a tooltip.
+    const strip = await page.locator('#fi').evaluate(el => {
+      const box = el.getBoundingClientRect(), words = el.firstChild, range = document.createRange();
+      const shown = at => {
+        range.setStart(words, at);
+        range.setEnd(words, at + 1);
+        const letter = range.getBoundingClientRect(), middle = (letter.top + letter.bottom) / 2;
+        return middle > box.top && middle < box.bottom;
+      };
+      return { first: shown(0), last: shown(words.length - 1), title: el.title, text: el.textContent };
+    });
+    assert.deepEqual([strip.first, strip.last, strip.title], [true, false, strip.text]);
+    helper.press('lang');
+    await becomes(() => page.locator('#fl').textContent(), 'Switch to বাংলা');
+    assert.equal(await page.locator('#fs').textContent(), 'Needs attention', 'switching language leaves the message up');
+    // Starting again clears it.
+    await voice.refuse('');
+    helper.press('toggle');
+    await becomes(() => page.locator('#fs').textContent(), 'Listening · English');
+    assert.deepEqual(await page.locator('#fi').evaluate(el => [el.textContent, el.title, el.classList.contains('note')]), ['', '', false]);
+    await voice.hear('some words');
+    await becomes(() => page.locator('#fi').textContent(), 'some words');
   });
 
   await t.test('from the full page: connects when "Type into other apps" is on, and says so', async t => {
@@ -316,6 +361,22 @@ test('Windows helper', async t => {
     assert.deepEqual(helper.sent('/type'), []);
     helper.press('toggle');
     await becomes(() => helper.sent('/state'), ['off', 'on', 'off']);
+  });
+
+  await t.test('"Type into other apps" switched in one tab reaches the other open tabs', async t => {
+    helper.forget();
+    const { page, context } = await open(t, { context: windows, storage: { 'ad.settings': { typeOut: true } } });
+    const other = await context.newPage();
+    await other.goto(app.url);
+    await holds(() => helper.listeners === 2, 'both tabs are connected');
+    await page.bringToFront();
+    await page.click('#openSettings');
+    await page.locator('[data-key="typeOut"]').uncheck();
+    await holds(() => helper.listeners === 0, 'both let go of the helper');
+    assert.equal(await other.locator('#helperStatus').textContent(), 'Off');
+    await page.locator('[data-key="typeOut"]').check();
+    await holds(() => helper.listeners === 2, 'and both connect again');
+    await becomes(() => other.locator('#helperStatus').textContent(), 'Helper connected');
   });
 
   await t.test('the mic button opens the always-on-top mic window', { skip: ENGINE !== 'chromium' && 'only Chromium has always-on-top windows' }, async t => {

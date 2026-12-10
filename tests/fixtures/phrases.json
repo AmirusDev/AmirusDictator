@@ -436,5 +436,147 @@
     "partial": true,
     "want": "আমি আজ",
     "java": false
+  },
+  {
+    "name": "bn: a dari spoken after a pause does not double the one the pause got",
+    "raw": "দাঁড়ি",
+    "before": "আমি আজ স্কুলে যাব।",
+    "lang": "bn",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: a dari after a pause, then more words",
+    "raw": "দাঁড়ি তুমি থাকো",
+    "before": "আমি যাব।",
+    "lang": "bn",
+    "want": " তুমি থাকো।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: a question mark after a pause is not doubled, also behind a space",
+    "raw": "প্রশ্নবোধক চিহ্ন",
+    "before": "তুমি কি আসবে? ",
+    "lang": "bn",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: full stop after a pause is not doubled",
+    "raw": "full stop",
+    "before": "I am done.",
+    "lang": "en",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: comma after a comma is not doubled",
+    "raw": "comma and then",
+    "before": "First,",
+    "lang": "en",
+    "want": " and then.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: a different mark after a pause is typed as spoken",
+    "raw": "কমা তুমি থাকো",
+    "before": "আমি যাব।",
+    "lang": "bn",
+    "want": ", তুমি থাকো।"
+  },
+  {
+    "name": "en: a mark on a new line is not taken for a repeat",
+    "raw": "full stop",
+    "before": "Done.\n",
+    "lang": "en",
+    "want": "."
+  },
+  {
+    "name": "en: a word that carries its capital further on keeps its small first letter",
+    "raw": "iPhone is great",
+    "before": "",
+    "lang": "en",
+    "want": "iPhone is great.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a correction is written the way the user typed it",
+    "raw": "it works. eye phone is here",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "eye phone = iPhone"
+    },
+    "want": "It works. iPhone is here.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a correction typed with two spaces between its words still matches",
+    "raw": "whats app me",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "whats  app = WhatsApp"
+    },
+    "want": "WhatsApp me.",
+    "legacy": false
+  },
+  {
+    "name": "en: a correction typed with a tab between its words still matches",
+    "raw": "whats app me",
+    "before": "",
+    "lang": "en",
+    "settings": {
+      "replacements": "whats\tapp = WhatsApp"
+    },
+    "want": "WhatsApp me.",
+    "legacy": false
+  },
+  {
+    "name": "en: no space after an opening bracket",
+    "raw": "hello",
+    "before": "Call (",
+    "lang": "en",
+    "want": "hello.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after an opening quotation mark",
+    "raw": "thank you",
+    "before": "He said \"",
+    "lang": "en",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "thank you",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a space after a closing quotation mark",
+    "raw": "and left",
+    "before": "He said \"thank you\"",
+    "lang": "en",
+    "want": " and left."
+  },
+  {
+    "name": "bn: no space after an opening curly quote",
+    "raw": "ধন্যবাদ",
+    "before": "সে বলল “",
+    "lang": "bn",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "ধন্যবাদ",
+    "legacy": false,
+    "java": false
   }
 ]

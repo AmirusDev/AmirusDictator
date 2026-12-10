@@ -25,6 +25,8 @@ async function start(t, { page: name = 'fields.html', hosts, recognizer } = {}) 
   return { ext, page, problems };
 }
 const phase = ext => ext.state().then(state => state.phase);
+/* How many hidden listening pages the extension has open: one while dictation is on. */
+const listeningPages = ext => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length);
 const value = (page, selector) => page.locator(selector).inputValue();
 /* Clicks into a text box and starts dictation there, as the toolbar button or Alt+Shift+D would. */
 async function dictateInto(ext, page, selector) {
@@ -40,7 +42,7 @@ test('nothing is in a page until dictation starts there', { skip }, async t => {
   assert.equal(await page.locator('amirus-dictator-bar').count(), 0);
   assert.equal(await ext.bar(page), null, 'no script of the extension is in the page');
   assert.equal(await phase(ext), 'idle');
-  assert.equal(await ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length), 0, 'nothing is listening');
+  assert.equal(await listeningPages(ext), 0, 'nothing is listening');
   assert.deepEqual(problems, []);
 });
 
@@ -64,7 +66,7 @@ test('dictating into a text box: the bar shows the words, the box gets them, the
   await ext.pressButton(page);
   await becomes(() => phase(ext), 'idle');
   await becomes(async () => { const bar = await ext.bar(page); return !bar || !bar.shown; }, true, 'the bar goes away');
-  await becomes(() => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length), 0, 'the microphone is released');
+  await becomes(() => listeningPages(ext), 0, 'the microphone is released');
   assert.equal(await ext.inWorker(() => chrome.action.getTitle({})), 'Start dictation');
   assert.deepEqual(problems, []);
 });
@@ -270,6 +272,24 @@ test('the bar\'s stop button stops, and words still being heard are typed', { sk
   await becomes(() => phase(ext), 'idle');
 });
 
+test('after the recognizer has started over in the middle of a run, stopping still types the words being heard', { skip }, async t => {
+  const { ext, page } = await start(t);
+  await dictateInto(ext, page, '#area');
+  await ext.speech('say', 'প্রথম বাক্য');
+  await becomes(() => value(page, '#area'), 'প্রথম বাক্য।');
+  // Chrome ends a session by itself after every silence, and the extension opens the next one.
+  await ext.speech('end');
+  await becomes(async () => { const now = await ext.speechStatus(); return [now.sessions, now.active]; }, [2, true]);
+  // After stop() the real recognizer waits for the speech service before it hands over its last words.
+  await ext.speechSet({ slow: 400 });
+  await ext.speech('hear', 'শেষ কথা');
+  await becomes(async () => (await ext.bar(page)).heard, 'শেষ কথা');
+  await ext.clickBar(page, 'stop');
+  await becomes(() => phase(ext), 'idle');
+  await becomes(() => value(page, '#area'), 'প্রথম বাক্য। শেষ কথা।');
+  await becomes(() => listeningPages(ext), 0, 'the listening page is closed once the last words are in');
+});
+
 test('the bar stays out of the way of a text box at the bottom of the window', { skip }, async t => {
   const { ext, page } = await start(t, { page: 'chat.html' });
   await dictateInto(ext, page, '#message');
@@ -423,7 +443,7 @@ test('closing the tab, or leaving the page, ends dictation cleanly', { skip }, a
   await dictateInto(ext, page, '#area');
   await page.close();
   await becomes(() => phase(ext), 'idle');
-  await becomes(() => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length), 0);
+  await becomes(() => listeningPages(ext), 0);
   await spare.close();
 });
 
@@ -508,7 +528,7 @@ test('with "Allow on all websites": dictation waits for a link that opens in a n
   await browserPage.bringToFront();
   await pause(7000);
   await becomes(() => phase(ext), 'idle', 'the microphone goes off after a short wait');
-  await becomes(() => ext.inWorker(async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length), 0);
+  await becomes(() => listeningPages(ext), 0);
 });
 
 test('Chrome lets its own recognizer start in the hidden page of the extension', { skip }, async t => {

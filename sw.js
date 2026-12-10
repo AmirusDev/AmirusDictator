@@ -1,6 +1,9 @@
 /* Amirus Dictator service worker.
-   Network first: an online visit always gets the newest files, with no version to bump. The cache is what opens
-   the app when there is no connection, or when the connection is too slow to be worth waiting for.
+   The server comes first: an online visit always gets the newest files, with no version to bump. A copy of the app
+   is kept for when there is no connection, or when the connection is too slow to be worth waiting for.
+
+   A page must never run with scripts from another release. So the copy is only ever replaced as a whole, and a page
+   that was opened from the copy gets its scripts and styles from the copy as well.
    Every file the app needs to start is listed in SHELL; tests/unit/site.test.js fails if one is missing. */
 const CACHE = 'amirus-dictator-v2';
 const SHELL = [
@@ -10,13 +13,19 @@ const SHELL = [
   'manifest.webmanifest', 'icons/favicon.svg', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'icons/apple-touch-icon.png',
 ];
-const WAIT = 4000;   // how long the network gets before a cached copy is shown instead
+const HOME = self.registration.scope;
+const WAIT = 4000;    // how long the server gets to answer with a page before the stored one is shown instead
+const QUIET = 2000;   // the copy is renewed once a page from the server has loaded and nothing was asked for this long
+
+/* Fetches every file again and puts them in place of the copy in one step. If a single file cannot be had, the copy
+   stays as it was. "no-cache" has the browser ask the server about each file, which costs little for one that has
+   not changed. */
+function renew() {
+  return caches.open(CACHE).then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'no-cache' }))));
+}
 
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE)
-      .then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()));
+  event.waitUntil(renew().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -27,31 +36,87 @@ self.addEventListener('activate', event => {
       .then(() => self.clients.claim()));
 });
 
-function fromNetwork(request) {
-  return fetch(request).then(response => {
-    if (response.ok && response.type === 'basic') {
-      const copy = response.clone();
-      caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
+/* The stored copy of a file. Whatever follows a "?" in the address is ignored: the helper's mic window is the page
+   with ?mini=1, and links from other sites often add a tag of their own. */
+async function copy(request) {
+  try {
+    const cache = await caches.open(CACHE);
+    return await cache.match(request, { ignoreSearch: true, ignoreVary: true });
+  } catch (err) {
+    return undefined;   // the browser's storage is failing: the server can still answer
+  }
+}
+
+/* Where each open page came from, the copy or the server, so that its scripts come from the same place. A browser
+   that does not say which page is asking for a file (Safari does not always) goes by the page opened last. */
+const pages = new Map();
+let latest = 'server';
+function opened(event, source) {
+  latest = source;
+  const id = event.resultingClientId;
+  if (!id) return;
+  pages.set(id, source);
+  if (pages.size > 50) pages.delete(pages.keys().next().value);
+}
+
+/* Renewing the copy waits until the page that reached the server has finished loading. The page's own requests come
+   first, and by then the browser holds most files and only has to ask the server whether they have changed. */
+let loading = 0, due = null, begin = null, timer = 0;
+function settle() {
+  clearTimeout(timer);
+  if (begin && !loading) timer = setTimeout(() => { const go = begin; due = begin = null; go(); }, QUIET);
+}
+function renewSoon() {
+  if (!due) due = new Promise(resolve => { begin = resolve; }).then(renew).catch(() => {});
+  settle();
+  return due;
+}
+function ask(request) {
+  loading++;
+  const answer = fetch(request);
+  const done = () => { loading--; settle(); };
+  answer.then(done, done);
+  return answer;
+}
+
+async function page(event) {
+  const request = event.request;
+  const server = ask(request);
+  // Whenever the server delivers a page, even too late to be shown, the copy is renewed for the next visit.
+  event.waitUntil(server.then(answer => answer.ok && renewSoon(), () => {}));
+  const stored = await copy(request);
+  let answer;
+  if (stored) {
+    let limit;
+    const tooSlow = new Promise(resolve => { limit = setTimeout(resolve, WAIT); });
+    try { answer = await Promise.race([server, tooSlow]); } catch (err) { /* no connection */ }
+    clearTimeout(limit);
+    if (!answer || answer.status >= 500) { opened(event, 'copy'); return stored; }
+  } else {
+    // A page the copy does not hold is waited for, however long it takes.
+    try { answer = await server; } catch (err) {
+      // No connection, and not an address the copy knows: the app itself is the most useful answer.
+      if (await copy(HOME)) return Response.redirect(HOME);
+      throw err;
     }
-    return response;
-  });
+  }
+  opened(event, 'server');
+  return answer;
 }
 
-async function fromCache(request) {
-  const cache = await caches.open(CACHE);
-  // ignoreSearch: the helper's mic window is the same page with ?mini=1.
-  return (await cache.match(request, { ignoreSearch: true })) ||
-    (request.mode === 'navigate' ? cache.match('index.html') : undefined);
-}
-
-async function respond(request, network) {
-  const cached = await fromCache(request);
-  if (!cached) return network;
-  let timer;
-  const tooSlow = new Promise(resolve => { timer = setTimeout(() => resolve(cached), WAIT); });
-  try { return await Promise.race([network, tooSlow]); }
-  catch (err) { return cached; }
-  finally { clearTimeout(timer); }
+async function file(event) {
+  const request = event.request;
+  settle();   // a page is loading: not the moment to renew the copy
+  if (((event.clientId && pages.get(event.clientId)) || latest) === 'copy') {
+    const stored = await copy(request);
+    if (stored) return stored;
+  }
+  const server = ask(request);
+  let answer;
+  try { answer = await server; } catch (err) { /* no connection */ }
+  if (answer && answer.status < 500) return answer;
+  // The server cannot deliver the file. The copy may belong to another release than the page, but it beats nothing.
+  return (await copy(request)) || answer || server;
 }
 
 self.addEventListener('fetch', event => {
@@ -60,7 +125,5 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   // The downloads (helper, Android app, extension) are fetched fresh and never stored.
   if (/\.(?:exe|apk|zip)$/i.test(url.pathname) || request.headers.has('range')) return;
-  const network = fromNetwork(request);
-  event.waitUntil(network.catch(() => {}));   // lets a slow answer still refresh the cache
-  event.respondWith(respond(request, network));
+  event.respondWith(request.mode === 'navigate' ? page(event) : file(event));
 });

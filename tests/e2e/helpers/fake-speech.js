@@ -8,6 +8,8 @@
      __speech.refuse = 'not-allowed' every start fails with that error code, until set back to ''
      __speech.mute = true            every start is accepted and then nothing happens, ever (Apple's recognizer
                                      where it is not allowed to run)
+     __speech.slow = 300             stop() takes that many milliseconds to hand over the last words and close,
+                                     as the real one does while it waits for the speech service
      __speech.active                 a session is open
      __speech.log                    every start, stop and abort the page asked for
 
@@ -16,7 +18,7 @@
 (function () {
   'use strict';
   var current = null;
-  var control = { refuse: '', mute: false, log: [], sessions: 0 };
+  var control = { refuse: '', mute: false, slow: 0, log: [], sessions: 0 };
 
   function result(text, isFinal) { return { 0: { transcript: text, confidence: 0.9 }, length: 1, isFinal: isFinal }; }
   function fire(rec, type, detail) {
@@ -68,7 +70,7 @@
         report(rec, last);
       }
       close(rec);
-    }, 0);
+    }, control.slow);
   };
   FakeRecognition.prototype.abort = function () {
     var rec = this;

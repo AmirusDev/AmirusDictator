@@ -69,16 +69,32 @@ function randomCase(r) {
   return { raw, before: pick(r, BEFORES), lang: r() < 0.6 ? 'bn' : 'en', settings, partial, whole: !partial && r() < 0.1 ? 'how ' + raw : undefined };
 }
 
+/* Intentional fix: a word that carries its capital further on (iPhone; here, two words the generator glued
+   together) keeps its small first letter at the start of a sentence. True when nothing else differs. */
+function onlyMixedCaseWordsDiffer(got, old) {
+  if (got.length !== old.length) return false;
+  for (let i = 0; i < got.length; i++) {
+    if (got[i] === old[i]) continue;
+    if (old[i] !== got[i].toUpperCase() || !/^[a-z]+[A-Z]/.test(got.slice(i))) return false;
+  }
+  return true;
+}
+
 test('30,000 generated phrases match the original implementation', () => {
   const r = rng(20261209);
   let compared = 0;
   for (let i = 0; i < 30000; i++) {
     const c = randomCase(r);
     const got = T.processPhrase(c.raw, c.before, { settings: c.settings, lang: c.lang, partial: c.partial, whole: c.whole });
-    const old = makeLegacy(Object.assign({ lang: c.lang }, c.settings)).processPhrase(c.raw, c.before, c.partial, c.whole);
+    let old = makeLegacy(Object.assign({ lang: c.lang }, c.settings)).processPhrase(c.raw, c.before, c.partial, c.whole);
     // Intentional fix: a phrase that a correction emptied no longer leaves a stray space behind.
     if (got === '' && old.trim() === '') continue;
-    assert.equal(got, old, 'phrase ' + JSON.stringify(c));
+    // Intentional fix: a mark spoken right after the same mark is not doubled (phrases.json has the cases).
+    const mark = c.before.replace(/[ \t]+$/, '').slice(-1);
+    if (/[,.?!।;:]/.test(mark) && old.charAt(0) === mark) continue;
+    // Intentional fix: no space after an opening bracket.
+    if (c.before === '(') old = old.replace(/^ /, '');
+    if (got !== old && !onlyMixedCaseWordsDiffer(got, old)) assert.equal(got, old, 'phrase ' + JSON.stringify(c));
     compared++;
   }
   assert.ok(compared > 29000, 'most cases should be compared, got ' + compared);
@@ -97,6 +113,30 @@ test('replaceBounded matches what a lookbehind would do in the awkward cases', (
   for (const text of ['xab ab ab', 'ab ab ab ab', 'ab ab', 'cab ab']) {
     assert.equal(T.replaceBounded(text, pair(), notAfterWord, 'P', false), text.replace(legacyPair, () => 'P'), JSON.stringify(text));
   }
+  // A match that starts with a character of two units (an emoji) and is refused must not be found again and again.
+  const emoji = () => /😀(?![\p{L}\p{M}\p{N}])/giu;
+  const legacyEmoji = /(?<![\p{L}\p{M}\p{N}])😀(?![\p{L}\p{M}\p{N}])/giu;
+  for (const text of ['a😀', 'a😀 😀', '😀😀', 'x😀😀 😀y', '😀', 'ক😀খ 😀']) {
+    assert.equal(T.replaceBounded(text, emoji(), notAfterWord, 'S', false), text.replace(legacyEmoji, 'S'), JSON.stringify(text));
+  }
+});
+
+test('a correction that starts with an emoji works, and cannot hang a phrase where it does not apply', () => {
+  const settings = settingsFor({ replacements: '😀 = smile\n👍 = ঠিক আছে' });
+  assert.equal(T.processPhrase('ok😀 fine', '', { settings, lang: 'en' }), 'Ok😀 fine.', 'glued to a word: left alone, like any correction');
+  assert.equal(T.processPhrase('ok 😀 fine', '', { settings, lang: 'en' }), 'Ok smile fine.');
+  assert.equal(T.processPhrase('ভালো👍', '', { settings, lang: 'bn' }), 'ভালো👍।');
+  assert.equal(T.processPhrase('ভালো 👍', '', { settings, lang: 'bn' }), 'ভালো ঠিক আছে।');
+});
+
+test('the caller can ask whether automatic punctuation closed the phrase', () => {
+  const settings = settingsFor();
+  const ask = (raw, before, more) => { const note = {}; T.processPhrase(raw, before, Object.assign({ settings, lang: 'bn', note }, more)); return note.auto; };
+  assert.equal(ask('আমি যাব', ''), true);
+  assert.equal(ask('আমি যাব দাঁড়ি', ''), false, 'the mark was spoken');
+  assert.equal(ask('কমা', 'আমি যাব।'), false);
+  assert.equal(ask('আমি যাব', '', { partial: true }), false, 'a phrase still being spoken is not closed');
+  assert.equal(ask('আমি যাব', '', { settings: settingsFor({ autoPunct: false }) }), false);
 });
 
 test('a replacement is inserted literally, even when it looks like a pattern', () => {
@@ -118,6 +158,9 @@ test('into the middle of a text: the new words are kept apart from the word behi
   assert.equal(say('thank you', 'Dear Rahim, ', '\nYours'), 'thank you.', 'the line ends here');
   assert.equal(say('thank you', 'Dear Rahim, ', ''), 'thank you.', 'nothing follows');
   assert.equal(say('thank you', '(he said ', ')'), 'thank you.', 'closing punctuation stays attached');
+  assert.equal(say('thank you', 'He said "', '" and left'), 'thank you.', 'the quotation mark behind the cursor closes the open one');
+  assert.equal(say('thank you', 'He said “', '” and left'), 'thank you.');
+  assert.equal(say('then', 'First ', '"quoted" words'), 'then. ', 'a quotation mark that opens is a word like any other');
   assert.equal(say('new line', 'one', 'two'), '\n', 'a line break needs no space');
   assert.equal(say('thank', 'Dear Rahim, ', 'Yours', { partial: true }), 'thank', 'live typing is still in the middle of the phrase');
   assert.equal(T.processPhrase('আমি', '', { settings, lang: 'bn', after: 'ভাত' }), 'আমি। ');

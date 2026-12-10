@@ -101,7 +101,7 @@
       if (!Ctor) { fail('unsupported'); return; }
       var cfg = o.config();
       var rec = new Ctor();
-      var me = {rec: rec, lang: cfg.lang, dropped: false, over: false, alive: false};
+      var me = {rec: rec, lang: cfg.lang, dropped: false, over: false, alive: false, heard: false};
       session = me;
       rec.lang = cfg.locale;
       rec.continuous = !!cfg.keepListening && !o.singleShot;
@@ -111,7 +111,7 @@
       rec.onstart = function () { me.alive = true; };
       rec.onaudiostart = function () { me.alive = true; if (session === me) worked = true; };
       rec.onresult = function (e) {
-        me.alive = true;
+        me.alive = me.heard = true;
         if (me.over || me.dropped) return;
         // A session the user has just stopped still delivers its last words, even if a new one has started.
         for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) call('final', e.results[i][0].transcript, me.lang);
@@ -135,9 +135,10 @@
         else if (code === 'audio-capture') fail('no-mic');
         else if (code === 'network') {
           // A session that ran for a while and then lost its connection is a hiccup (Edge does it about every
-          // half minute). Sessions that fail straight away, one after another, mean the service cannot be reached.
+          // half minute). Sessions that fail straight away, one after another, mean the service cannot be reached;
+          // so does a single one that heard nothing, where no other session will follow it (keep listening is off).
           if (clock.now() - startedAt > TIMING.networkSession) netErrors = 1;
-          else if (++netErrors > TIMING.networkRetries) fail('network');
+          else if (++netErrors > TIMING.networkRetries || !(me.heard || o.config().keepListening || forceRestart)) fail('network');
         }
         else if (code === 'language-not-supported') fail('language');
       };
@@ -151,8 +152,10 @@
         call('interim', '');
         call('hearing', false);
         if (want && (o.config().keepListening || forceRestart)) {
+          // A session that relaunch() or the watchdog ended says nothing about how well sessions start.
+          var asked = forceRestart;
           forceRestart = false;
-          if (countQuickEnd()) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
+          if (asked || countQuickEnd()) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
         } else {
           want = false;
           clearTimers();
@@ -191,6 +194,9 @@
         session = null;                              // its end event, whenever it comes, must not start another session
         try { stuck.rec.abort(); } catch (e) { /* already gone */ }
         if (lost) call('final', lost, stuck.lang);
+        call('reset');
+        call('interim', '');
+        call('hearing', false);
         spawn();
       } else if ((pending && now - pendingSince > TIMING.pending) || (speechSince && !pending && now - speechSince > TIMING.deaf)) {
         kickedAt = now; speechSince = 0; forceRestart = true;
@@ -218,9 +224,22 @@
         clearTimers();
         try { if (closing) closing.rec.stop(); } catch (e) { /* not running */ }
         setShown(false);
-        // A recognizer that ignores stop() would keep the microphone open: release it.
         if (closing && !closing.over) clock.setTimeout(function () {
-          if (!closing.over) try { closing.rec.abort(); } catch (e) { /* already gone */ }
+          if (closing.over || closing.dropped) return;
+          // The session has not closed. Chrome ignores abort() once stop() was called, so the words it still
+          // holds may never arrive: keep them now, as the watchdog does, and take nothing more from it.
+          if (session === closing && pending) {
+            var lost = pending;
+            pending = '';
+            closing.dropped = true;
+            session = null;
+            call('final', lost, closing.lang);
+            call('reset');
+            call('interim', '');
+            call('hearing', false);
+          }
+          // A recognizer that ignores stop() would keep the microphone open: release it.
+          try { closing.rec.abort(); } catch (e) { /* already gone */ }
         }, TIMING.stopGrace);
       },
       /* Ends the current session and starts a new one with the current config (language or accent changed). */
@@ -229,7 +248,9 @@
         forceRestart = true;
         try { session.rec.stop(); } catch (e) { /* not running */ }
       },
-      get listening() { return want; }
+      get listening() { return want; },
+      /* True while words can still arrive: dictation is on, or the session that was stopped has not closed yet. */
+      get busy() { return want || !!(session && !session.over && !session.dropped); }
     };
   }
 

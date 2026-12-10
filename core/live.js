@@ -16,7 +16,8 @@
 
   var CONTEXT = 200;   // how much of the typed text is remembered to decide spacing and capitals
   var wordsOf = function (t) { t = String(t).trim(); return t ? t.split(/\s+/) : []; };
-  var norm = function (w) { return (w || '').toLowerCase().replace(/[.,?!।;:]/g, ''); };
+  // NFC, like core/text.js: a recognizer may spell য় as one character or as two, and both are the same word.
+  var norm = function (w) { return (w || '').normalize('NFC').toLowerCase().replace(/[.,?!।;:]/g, ''); };
 
   /* o.settings()  returns the current settings (see AmirusText.DEFAULTS, plus liveType)
      o.send(text)  types the text into the other app */

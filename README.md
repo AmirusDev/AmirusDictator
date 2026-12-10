@@ -175,8 +175,9 @@ there is one copy to edit.
 The end-to-end tests drive the real pages and the real extension in Chromium, and the web app again in WebKit,
 the engine of Safari. In place of the speech service they use a stand-in recognizer
 (`tests/e2e/helpers/fake-speech.js`) that follows the Web Speech API, including the ways Chrome, Android and
-Safari differ. They cover dictation, clean-up, settings, storage, offline start, installability, the Windows
-helper’s protocol, accessibility (axe, WCAG 2.2 AA, keyboard use) and layouts from a small phone to a desktop.
+Safari differ. They cover dictation, clean-up, settings, storage, offline start, updates over a slow or failing
+server, installability, the Windows helper’s protocol, accessibility (axe, WCAG 2.2 AA, keyboard use) and
+layouts from a small phone to a desktop.
 One test runs Chrome’s own recognizer inside the extension, to see that Chrome allows it there. The unit tests
 also run the Android app’s copy of the text clean-up (`TextFix.java`) against the same phrases as the web one,
 when a JDK is installed.
@@ -200,7 +201,10 @@ They cannot cover a real microphone, the real speech services, or a real iPhone.
 1. Set the version: `version` in `package.json` and `VERSION` in `app.js` for the web app (a test keeps them the
    same), `version` in `extension/manifest.json` for the extension.
 2. `npm run build:extension`, then `npm test`.
-3. Merge to `main`. GitHub Pages serves the repository as it is.
+3. Merge to `main`. GitHub Pages serves the repository as it is. People get the new version the next time they
+   open the app with a connection; browsers may keep GitHub Pages files for ten minutes, so allow that long.
+   The copy kept for offline use is then replaced as a whole (`sw.js`), so that a page never runs with
+   scripts from another release.
 4. For the extension, upload the new `AmirusDictatorExtension.zip` to the Chrome Web Store.
 
 The Windows helper and the Android app are built on a Windows machine with the scripts in their folders. The

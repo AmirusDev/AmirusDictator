@@ -139,21 +139,38 @@
   }
   $('openSettings').onclick = openSettings;
   $('closeSettings').onclick = closeSettings;
-  els.settings.addEventListener('click', e => { if (e.target === els.settings) closeSettings(); });   // a click on the backdrop
+  // A click on the backdrop closes the panel. A drag that began inside it (selecting text in a box) and ends out
+  // there is reported as a click on the panel too: it only counts when the press began on the backdrop as well.
+  let pressedOn = null;
+  els.settings.addEventListener('pointerdown', e => { pressedOn = e.target; });
+  els.settings.addEventListener('click', e => {
+    if (e.target === els.settings && pressedOn === els.settings) closeSettings();
+    pressedOn = null;
+  });
 
   /* ---------- the text ---------- */
   const undoStack = [];
   let saveTimer = 0, saveWarned = false;
+  let synced = '';        // the text as this tab last read it from the browser's storage, or wrote it there
+  let autoMark = null;    // {at, value}: where automatic punctuation closed the last phrase, and the text right after
   function pushUndo() {
     undoStack.push(els.text.value);
     if (undoStack.length > 60) undoStack.shift();
     els.undo.disabled = false;
   }
+  /* The saved text, as the text box would hold it (it keeps every line break as "\n"). */
+  function savedText(fallback) {
+    const value = store.get('ad.text', fallback);
+    return typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : fallback;
+  }
   function saveNow() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    if (MINI) return;
-    if (store.set('ad.text', els.text.value) || saveWarned || !els.text.value) return;
+    // Only this tab's own changes are written. A tab that has made none must never put its copy over what
+    // another tab has saved in the meantime.
+    if (MINI || els.text.value === synced) return;
+    if (store.set('ad.text', els.text.value)) { synced = els.text.value; return; }
+    if (saveWarned || !els.text.value) return;
     saveWarned = true;
     notice('This browser is not saving your text (its storage is full or switched off). Copy anything you want to keep before you close the page.');
   }
@@ -184,16 +201,32 @@
   }
   els.text.addEventListener('focus', () => { caret = null; });
   els.text.addEventListener('input', changed);
+  /* Takes over the text another tab has saved. Not while this tab holds changes of its own that are not saved
+     yet: those are written within a moment, and then the other tabs follow this one. */
+  function followText() {
+    if (MINI) return;
+    const value = savedText(synced);
+    if (value === synced || els.text.value !== synced) return;
+    synced = value;
+    if (els.text.value) pushUndo();
+    setText(value, value.length);
+  }
 
   function insertFinal(raw, lang) {
     if (canTypeOut()) typer.final(raw, lang); else typer.reset();
     if (MINI) return;   // the mic window only types into other apps; it keeps no text of its own
-    const ta = els.text, sel = currentSelection();
-    const before = ta.value.slice(0, sel.a), after = ta.value.slice(sel.b);
-    const chunk = AmirusText.processPhrase(raw, before, {settings: S, lang: lang, after: after});
+    const ta = els.text, sel = currentSelection(), note = {};
+    let before = ta.value.slice(0, sel.a);
+    const after = ta.value.slice(sel.b);
+    const chunk = AmirusText.processPhrase(raw, before, {settings: S, lang: lang, after: after, note: note});
     if (!chunk) return;
+    // "…যাব" (a pause, so the phrase is closed with ।) and then "কমা": the spoken mark takes the place of the
+    // automatic one, as long as nothing else has happened to the text since.
+    if (autoMark && autoMark.value === ta.value && sel.a === sel.b && /^[,.?!।;:]/.test(chunk) &&
+        before.replace(/[ \t]+$/, '').length === autoMark.at + 1) before = before.slice(0, autoMark.at);
     pushUndo();
     setText(before + chunk + after, before.length + chunk.length);
+    autoMark = note.auto ? {at: before.length + chunk.replace(/[ \t]+$/, '').length - 1, value: ta.value} : null;
     if (!after.trim()) ta.scrollTop = ta.scrollHeight;
     if (S.autoCopy && navigator.clipboard) navigator.clipboard.writeText(ta.value).catch(noop);
   }
@@ -215,16 +248,23 @@
   function notice(msg) {
     els.noticeText.textContent = msg || '';
     els.notice.hidden = !msg;
-    if (fdoc && msg) {
-      fdoc.getElementById('fs').textContent = 'Needs attention';
-      fdoc.getElementById('fi').textContent = msg;
-    }
+    render();
   }
   $('noticeClose').onclick = () => notice('');
   function showInterim(text) {
     els.interim.textContent = text;
-    // In the small mic window this line also carries a notice: an ending session must not wipe it.
-    if (fdoc && (text || els.notice.hidden)) fdoc.getElementById('fi').textContent = text;
+    paintStrip();
+  }
+  /* The two-line strip of the small mic windows shows the words being heard. While there are none it carries the
+     notice, if there is one: from its first words, which say what happened (the words being heard show their
+     last), and with the whole message as a tooltip. */
+  function paintStrip() {
+    if (!fdoc) return;
+    const fi = fdoc.getElementById('fi'), heard = els.interim.textContent;
+    const msg = heard || els.notice.hidden ? '' : els.noticeText.textContent;
+    fi.classList.toggle('note', !!msg);
+    fi.textContent = msg || heard;
+    fi.title = msg;
   }
 
   function undo() {
@@ -244,9 +284,13 @@
     const text = els.text.value;
     if (!text) { toast('Nothing to copy'); return; }
     const oldWay = () => {
+      const ta = els.text, focused = document.activeElement === ta, sel = currentSelection();
       let ok = false;
-      els.text.select();
+      ta.select();
       try { ok = document.execCommand('copy'); } catch (e) { /* not allowed */ }
+      // Put the cursor back where it was: a selection left behind would be replaced by the next phrase.
+      try { ta.setSelectionRange(sel.a, sel.b); } catch (e) { /* not selectable right now */ }
+      if (!focused) ta.blur();
       toast(ok ? 'Copied' : 'Could not copy. Select the text and copy it yourself.');
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Copied'), oldWay);
@@ -344,8 +388,10 @@
     paintMic(fdoc.getElementById('fm'));
     const fs = fdoc.getElementById('fs');
     fs.painted = null;
-    paintStatus(fs, '');
+    if (live || els.notice.hidden) paintStatus(fs, '');
+    else fs.textContent = 'Needs attention';
     fdoc.getElementById('fl').textContent = 'Switch to ' + langName(S.lang === 'bn' ? 'en' : 'bn');
+    paintStrip();
   }
   function setHearing(on) {
     root.classList.toggle('hearing', on);
@@ -419,15 +465,20 @@
   }
   els.mic.onclick = () => toggleMic(true);
   function onKey(e) {
-    if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); toggleMic(true); }
-    else if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') { e.preventDefault(); toggleLang(true); }
+    const mic = e.ctrlKey && e.code === 'Space', lang = e.ctrlKey && e.shiftKey && e.code === 'KeyL';
+    if (!mic && !lang) return;
+    e.preventDefault();
+    if (e.repeat) return;   // a key that is held down repeats: only the press itself counts
+    if (mic) toggleMic(true); else toggleLang(true);
   }
   document.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) saveNow();
-    else if (live) holdScreen(true);   // the screen lock is dropped whenever the page is hidden
+    if (document.hidden) { saveNow(); return; }
+    followText();                     // a tab the browser put to sleep can have missed what another tab saved
+    if (live) holdScreen(true);       // the screen lock is dropped whenever the page is hidden
   });
   window.addEventListener('pagehide', saveNow);
+  window.addEventListener('pageshow', e => { if (e.persisted) followText(); });
 
   /* ---------- Windows: floating mic + helper that types into other apps ---------- */
   const helperPost = (path, body) => fetch(HELPER + path, {method: 'POST', body: body, headers: {'Content-Type': 'text/plain'}});
@@ -514,8 +565,9 @@
      part that is really visible, and use the compact layout whenever little height is left (any device). */
   const vv = window.visualViewport;
   function fitViewport() {
-    const height = vv ? vv.height : window.innerHeight;
-    const covered = vv && Math.abs(vv.scale - 1) < 0.01 && window.innerHeight - vv.height > 120;
+    const unzoomed = vv && Math.abs(vv.scale - 1) < 0.01;   // a pinch zoom shrinks what is visible, not the window
+    const height = unzoomed ? vv.height : window.innerHeight;
+    const covered = unzoomed && window.innerHeight - vv.height > 120;
     root.classList.toggle('kb', !!covered);
     if (covered) {
       root.style.setProperty('--app-h', Math.round(vv.height) + 'px');
@@ -543,21 +595,17 @@
 
   /* ---------- several tabs ---------- */
   /* The mic window and other tabs share these settings and this text. Follow what they save, so the tab you
-     come back to is never showing something stale that it would then save over the newer copy. */
+     come back to shows the newest copy (see followText and saveNow for how the text stays safe). */
   window.addEventListener('storage', e => {
     if (e.key === 'ad.settings') {
-      const lang = S.lang;
+      const lang = S.lang, typeOut = S.typeOut;
       S = cleanSettings(store.get('ad.settings', null));
       applyLook();
       syncSettingsUI();
+      if (S.typeOut !== typeOut) helperConnect();   // "Type into other apps" was switched in another tab
       if (S.lang !== lang) dictation.relaunch();
       render();
-    } else if (e.key === 'ad.text' && !MINI && !live && document.activeElement !== els.text) {
-      const value = store.get('ad.text', '');
-      if (typeof value !== 'string' || value === els.text.value) return;
-      if (els.text.value) pushUndo();
-      setText(value, value.length);
-    }
+    } else if (e.key === 'ad.text') followText();
   });
 
   /* ---------- start ---------- */
@@ -585,8 +633,8 @@
     wireFloat(document);
   } else {
     if (standalone) document.title = 'Amirus Dictator';
-    const saved = store.get('ad.text', '');
-    els.text.value = typeof saved === 'string' ? saved : '';   // the cursor lands at the end by itself
+    els.text.value = savedText('');   // the cursor lands at the end by itself
+    synced = els.text.value;
   }
   arrangeCards();
   applyLook();

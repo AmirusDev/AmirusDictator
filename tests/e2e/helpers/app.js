@@ -13,10 +13,11 @@ const { startServer } = require('../../../scripts/serve.js');
 const ENGINE = process.env.BROWSER || 'chromium';
 const FAKE_SPEECH = path.join(__dirname, 'fake-speech.js');
 
-/* Starts the server and the browser. One per test file. root: serve this folder instead of the repository. */
-async function startApp({ root } = {}) {
+/* Starts the server and the browser. One per test file. root: serve this folder instead of the repository.
+   before: a function that sees every request first and may delay or answer it (see scripts/serve.js). */
+async function startApp({ root, before } = {}) {
   if (!playwright[ENGINE]) throw new Error(`BROWSER=${ENGINE}: use chromium, webkit or firefox`);
-  const served = await startServer({ port: 0, root });
+  const served = await startServer({ port: 0, root, before });
   const browser = await playwright[ENGINE].launch();
   return {
     engine: ENGINE,
@@ -35,9 +36,11 @@ async function startApp({ root } = {}) {
    speech: false leaves the browser's own recognizer in place (or none)
    context: Playwright context options (a phone to emulate, a user agent, a color scheme…)
    storage: values to put in localStorage before the app starts, e.g. {'ad.text': 'hello'}
-   init: a function, or [function, argument], to run in the page before the app starts */
-async function openApp(app, { query = '', speech = true, context: options = {}, storage, init, path: page_ = '' } = {}) {
+   init: a function, or [function, argument], to run in the page before the app starts
+   prepare: a function that gets the Playwright context before the page opens, e.g. to change what the server sends */
+async function openApp(app, { query = '', speech = true, context: options = {}, storage, init, prepare, path: page_ = '' } = {}) {
   const context = await app.browser.newContext(options);
+  if (prepare) await prepare(context);
   if (speech) await context.addInitScript({ path: FAKE_SPEECH });
   if (storage) {
     await context.addInitScript(values => {

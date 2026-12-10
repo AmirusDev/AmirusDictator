@@ -146,6 +146,10 @@ async function launchExtension({ hosts, recognizer } = {}) {
     async speechStatus() {
       return ext.inWorker(msg => chrome.runtime.sendMessage(msg).catch(() => null), { to: 'test-speech' });
     },
+    /* Changes how the fake recognizer behaves from now on, e.g. speechSet({ slow: 300 }). */
+    async speechSet(values) {
+      return ext.inWorker(msg => chrome.runtime.sendMessage(msg).catch(() => null), { to: 'test-speech', set: values });
+    },
     async state() { return (await ext.inWorker(() => chrome.storage.session.get('state'))).state || { phase: 'idle' }; },
     async settings() { return (await ext.inWorker(() => chrome.storage.local.get('settings'))).settings || {}; },
     async setSettings(values) {

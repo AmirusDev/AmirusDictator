@@ -36,14 +36,15 @@
   /* Replaces each match of the global regex `re` whose left edge passes okBefore(text, index) with `out`
      (a string, used as is, or a function of the match). With eatSpaces, the spaces and tabs in front of the
      match are replaced too, and a match that has some in front of it always passes. A match that fails the
-     check is skipped and the search resumes one character later, exactly as a lookbehind would. */
+     check is skipped and the search resumes one character later, exactly as a lookbehind would. One character
+     can be two units long (an emoji): resuming in the middle of it would find the same match for ever. */
   function replaceBounded(text, re, okBefore, out, eatSpaces) {
     var result = '', last = 0, m;
     re.lastIndex = 0;
     while ((m = re.exec(text))) {
       var at = m.index, from = at;
       if (eatSpaces) while (from > last && (text.charAt(from - 1) === ' ' || text.charAt(from - 1) === '\t')) from--;
-      if (!m[0] || !(from < at || okBefore(text, at))) { re.lastIndex = at + 1; continue; }
+      if (!m[0] || !(from < at || okBefore(text, at))) { re.lastIndex = at + (text.codePointAt(at) > 0xFFFF ? 2 : 1); continue; }
       result += text.slice(last, from) + (typeof out === 'function' ? out(m) : out);
       last = at + m[0].length;
       re.lastIndex = last;
@@ -88,8 +89,8 @@
       if (i < 1) continue;
       var from = line.slice(0, i).trim().normalize('NFC'), to = line.slice(i + 1).trim();
       if (!from) continue;
-      // A rule that cannot be compiled should never break dictation.
-      try { rules.push([new RegExp(esc(from).replace(/ /g, '\\s+') + EDGE_R, 'giu'), to]); } catch (e) { /* skip it */ }
+      // A rule that cannot be compiled should never break dictation. Words may be typed with any blanks between them.
+      try { rules.push([new RegExp(esc(from).replace(/\s+/g, '\\s+') + EDGE_R, 'giu'), to]); } catch (e) { /* skip it */ }
     }
     return rules;
   }
@@ -122,14 +123,20 @@
     return question ? '?' : bn && settings.dari ? '।' : '.';
   }
 
+  /* Brackets and quotation marks hold on to the words inside them: no space after an opening one, none before
+     a closing one. A straight " opens when the ones before it are paired, and closes when one is still open. */
+  var quoteOpen = function (text) { return text.split('"').length % 2 === 0; };
+  var opens = function (before) { return /[(\[{“‘]$/.test(before) || (/"$/.test(before) && quoteOpen(before)); };
+
   /* Turns the recognizer's raw phrase into the text to insert after `before` (the text in front of the cursor).
      o.settings  the settings object (see DEFAULTS)
      o.lang      'bn' or 'en': the language the phrase was spoken in
      o.partial   true while the phrase is still being spoken (live typing): no closing punctuation is added
      o.whole     the full phrase when only its tail is being typed, so a question is still spotted
-     o.after     the text behind the cursor, when the phrase goes into the middle of a text */
+     o.after     the text behind the cursor, when the phrase goes into the middle of a text
+     o.note      optional object; note.auto is set to whether automatic punctuation closed the phrase */
   function processPhrase(raw, before, o) {
-    var S = o.settings, bn = o.lang === 'bn';
+    var S = o.settings, bn = o.lang === 'bn', auto = false;
     before = before || '';
     var t = String(raw).normalize('NFC').trim();
     if (!t) return '';
@@ -140,18 +147,27 @@
     else if (S.digits === 'en') t = t.replace(/[০-৯]/g, function (d) { return String(BN_DIGITS.indexOf(d)); });
     if (S.autoPunct) {
       t = replaceBounded(t, CONJUNCTION, afterPlainWord, commaAndWord, false);
-      if (!o.partial && /[^\s.?!।,;:]$/.test(t)) t += endMark(o.whole || raw, bn, S);
+      if (!o.partial && /[^\s.?!।,;:]$/.test(t)) { t += endMark(o.whole || raw, bn, S); auto = true; }
     }
     if (S.autocorrect && S.capitalize) {
       var ctx = before.replace(/[ \t]+$/, '');
-      if (ctx === '' || /[.?!।\n]$/.test(ctx)) t = t.replace(/^(\s*)([a-z])/, function (m, s, c) { return s + c.toUpperCase(); });
-      t = t.replace(/([.?!।]\s+|\n)([a-z])/g, function (m, p, c) { return p + c.toUpperCase(); }).replace(/\bi\b/g, 'I');
+      // A sentence starts with a capital, except a word that carries its capital further on (iPhone, eBay).
+      if (ctx === '' || /[.?!।\n]$/.test(ctx)) t = t.replace(/^(\s*)([a-z])(?![a-z]*[A-Z])/, function (m, s, c) { return s + c.toUpperCase(); });
+      t = t.replace(/([.?!।]\s+|\n)([a-z])(?![a-z]*[A-Z])/g, function (m, p, c) { return p + c.toUpperCase(); }).replace(/\bi\b/g, 'I');
     }
+    if (o.note) o.note.auto = auto;
     if (!t) return '';   // a correction can replace the whole phrase with nothing
-    if (before && !/\s$/.test(before) && !/^[\s,.?!।;:)\]]/.test(t)) t = ' ' + t;
+    // A mark spoken after a pause meets the mark the pause was given ("…যাব।" and then "দাঁড়ি"): once is enough.
+    var prev = before.replace(/[ \t]+$/, '').slice(-1);
+    if (prev && /[,.?!।;:]/.test(prev) && t.charAt(0) === prev) {
+      t = t.slice(1);
+      if (!t) return '';
+    }
+    if (before && !/\s$/.test(before) && !/^[\s,.?!।;:)\]]/.test(t) && !opens(before)) t = ' ' + t;
     if (/\s$/.test(before)) t = t.replace(/^[ \t]+/, '');
     // Into the middle of a text: keep the new words apart from the word that follows.
-    if (S.autocorrect && o.after && !o.partial && /\S$/.test(t) && /^[^\s.,;:!?।)\]}]/.test(o.after)) t += ' ';
+    if (S.autocorrect && o.after && !o.partial && /\S$/.test(t) && /^[^\s.,;:!?।)\]}”’]/.test(o.after) &&
+        !(o.after.charAt(0) === '"' && quoteOpen(before + t))) t += ' ';
     return t;
   }
 

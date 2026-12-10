@@ -6,15 +6,16 @@
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let settings = null;
-  let sessionOver = true;   // no recognizer session is open
-  let closedSent = true;
+  let closedSent = true;    // nothing has listened yet, so there is nothing to report as closed
 
   function tell(event, extra) {
     chrome.runtime.sendMessage(Object.assign({to: 'background', type: 'speech', event: event}, extra)).catch(() => {});
   }
-  /* The background worker closes this page once the last session has really ended (its last words delivered). */
+  /* The background worker closes this page once the last session has really ended (its last words delivered).
+     The engine knows when that is: a session that is restarted in the middle of a run is one more session whose
+     last words must be waited for. */
   function maybeClosed() {
-    if (closedSent || !sessionOver || dictation.listening) return;
+    if (closedSent || dictation.busy) return;
     closedSent = true;
     tell('closed');
   }
@@ -29,14 +30,14 @@
     singleShot: false,   // desktop browsers only
     hooks: {
       state(on) {
-        if (on) { sessionOver = false; closedSent = false; }
+        if (on) closedSent = false;
         tell('state', {on: on});
         if (!on) maybeClosed();
       },
       interim(text, lang) { tell('interim', {text: text, lang: lang}); },
       final(text, lang) { tell('final', {text: text, lang: lang}); },
       hearing(on) { tell('hearing', {on: on}); },
-      reset() { sessionOver = true; setTimeout(maybeClosed, 0); },
+      reset() { setTimeout(maybeClosed, 0); },   // a session ended: after its last words have been passed on
       error(code) {
         if (code !== 'blocked') { tell('error', {code: code}); return; }
         // Blocked in Chrome (the permission can be asked for again) or by the computer itself (it cannot).
