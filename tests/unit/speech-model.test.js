@@ -2,7 +2,8 @@
 // The speech engine and the live typer against a browser that misbehaves at random, in the ways real ones do: its
 // sessions answer late or never, end by themselves, are cut off by the next one, ignore stop() or abort(), lose their
 // connection or refuse to start, while the user stops, starts and switches language in the middle of a sentence.
-// Whatever happens, each word the page was told about has to come out once. Each run follows from its number alone.
+// Whatever happens, each word the page was told about has to come out once, and dictation that is being heard does not
+// give up. Each run follows from its number alone.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDictation, TIMING } = require('../../core/speech.js');
@@ -40,6 +41,7 @@ function run(seed) {
     getsStuck: chance(0.3) ? 0.3 : 0,             // never makes a phrase final by itself
     dropsConnection: chance(0.3) ? 0.05 : 0,
   };
+  const brisk = chance(0.25);                     // the user says short phrases, one right after another
   const sessions = [], phrases = [];
   class Recognizer {
     constructor() { this.state = 'new'; this.results = []; sessions.push(this); this.name = '#' + sessions.length; }
@@ -62,7 +64,7 @@ function run(seed) {
         this.phrase = { number: phrases.length + 1, words: [], told: 0, stuck: chance(browser.getsStuck) };
         phrases.push(this.phrase);
         this.fire('speechstart');
-      } else if (chance(0.25)) { if (!this.phrase.stuck) this.finalize(); return; }
+      } else if (chance(brisk ? 0.8 : 0.25)) { if (!this.phrase.stuck) this.finalize(); return; }
       this.phrase.words.push(`w${this.phrase.number}x${this.phrase.words.length + 1}`);
       this.report(false);
     }
@@ -116,6 +118,10 @@ function run(seed) {
       interim(text, lang, id) { preview = text; if (text) typer.interim(text, lang, id); },
       final(text, lang, id) { finals.push(text); typer.final(text, lang, id); },
       reset(id) { typer.reset(id); },
+      error(code) {
+        note('gives up: ' + code);
+        if (code === 'unstable' && sessions.slice(-TIMING.quickEndLimit - 1).some(s => s.results.length)) fail('gave up although it was hearing the user');
+      },
     },
   });
   const keepListening = chance(0.8);
@@ -131,7 +137,7 @@ function run(seed) {
     else if (what < 0.83) dictation.relaunch();   // the language was switched
     else if (what < 0.83 + browser.dropsConnection) { if (session) session.end('network'); }
     else if (what < 0.87) { if (session) { if (!chance(browser.losesWords)) session.finalize(); session.end(); } }
-    clock.advance(chance(0.12) ? between(1000, 9000) : between(0, 450));
+    clock.advance(chance(brisk ? 0.02 : 0.12) ? between(1000, 9000) : between(0, brisk ? 100 : 450));
     const done = finals.join(' ').split(' ');
     if (preview && preview.split(' ').some(word => done.includes(word))) fail('the preview shows words that are finished: ' + preview);
   }

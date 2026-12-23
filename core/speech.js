@@ -26,7 +26,7 @@
     deaf: 6000,         // speech heard but nothing recognized for this long: start over
     kickGrace: 2000,    // how long stop() gets to deliver its final words before the session is dropped
     stopGrace: 3000,    // after the user stops: how long the session gets to close before the mic is released by force
-    quickEnd: 700,      // a session shorter than this counts as a failed start
+    quickEnd: 700,      // a session shorter than this that heard nothing counts as a failed start
     quickEndLimit: 5,   // this many failed starts in a row: give up
     networkRetries: 3,
     networkSession: 10000,   // a session that ran this long before its connection dropped had a working service
@@ -97,8 +97,8 @@
       if (restartTimer !== null) clock.clearTimeout(restartTimer);
       restartTimer = clock.setTimeout(function () { restartTimer = null; if (want) spawn(); }, ms);
     }
-    function countQuickEnd() {
-      quickEnds = clock.now() - startedAt < TIMING.quickEnd ? quickEnds + 1 : 0;
+    function countQuickEnd(me) {
+      quickEnds = !me.heard && clock.now() - startedAt < TIMING.quickEnd ? quickEnds + 1 : 0;
       if (quickEnds <= TIMING.quickEndLimit) return true;
       fail(typeof o.hidden === 'function' && o.hidden() ? 'hidden' : 'unstable');
       return false;
@@ -136,16 +136,20 @@
       rec.onstart = function () { me.alive = true; };
       rec.onaudiostart = function () { me.alive = true; if (session === me) worked = true; };
       rec.onresult = function (e) {
-        me.alive = me.heard = true;
+        me.alive = true;
         if (open.indexOf(me) < 0) return;
-        // A session the user has just stopped still delivers its last words, even if a new one has started.
-        for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) call('final', e.results[i][0].transcript, me.lang, me.id);
-        // Everything not final yet, including parts the browser reported in earlier events.
-        var live = '';
-        for (var j = 0; j < e.results.length; j++) if (!e.results[j].isFinal) live += e.results[j][0].transcript;
+        // (A session the user has just stopped still delivers its last words, even if a new one has started.)
+        var live = '';   // everything not final yet, including parts the browser reported in earlier events
+        for (var i = 0; i < e.results.length; i++) {
+          var said = e.results[i][0].transcript;
+          if (/\S/.test(said)) me.heard = true;
+          if (!e.results[i].isFinal) live += said;
+          else if (i >= e.resultIndex) call('final', said, me.lang, me.id);
+        }
         if (live !== me.pending) { me.pending = live; me.since = clock.now(); }
         if (session !== me) return;
         speechSince = 0; netErrors = 0; worked = true;
+        if (me.heard) quickEnds = 0;
         call('interim', live, me.lang, me.id);
       };
       rec.onspeechstart = function () { me.alive = true; if (session === me) { speechSince = clock.now(); call('hearing', true); } };
@@ -175,7 +179,7 @@
           // A session that relaunch() or the watchdog ended says nothing about how well sessions start.
           var asked = forceRestart;
           forceRestart = false;
-          if (asked || countQuickEnd()) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
+          if (asked || countQuickEnd(me)) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
         } else {
           want = false;
           clearTimers();
@@ -192,7 +196,7 @@
         // The browser refused to start right now (it does while an older session is still closing): try again.
         open = open.filter(function (other) { return other !== me; });
         session = null;
-        if (countQuickEnd()) restartSoon(250);
+        if (countQuickEnd(me)) restartSoon(250);
       }
     }
 

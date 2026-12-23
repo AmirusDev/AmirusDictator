@@ -73,6 +73,20 @@ test('a phrase arrives as interim words, then as one final phrase', () => {
   assert.equal(s.dictation.listening, true);
 });
 
+test('a phrase the browser reports in several parts is shown whole, and its finished part is taken once', () => {
+  const s = setup();
+  s.dictation.start();
+  const rec = s.Rec.last(), part = (transcript, isFinal) => Object.assign([{ transcript }], { isFinal });
+  // Chrome: the part it is sure of and the part that still changes; an event names only the first part that changed.
+  rec.onresult({ resultIndex: 0, results: [part('we will', false), part(' meet', false)] });
+  rec.onresult({ resultIndex: 1, results: [part('we will', false), part(' meet you', false)] });
+  assert.deepEqual(s.only('interim'), [['we will meet', 'bn'], ['we will meet you', 'bn']]);
+  rec.onresult({ resultIndex: 0, results: [part('we will', true), part(' meet you there', false)] });
+  rec.onresult({ resultIndex: 1, results: [part('we will', true), part(' meet you there', true)] });
+  assert.deepEqual(s.only('interim').slice(2), [[' meet you there', 'bn'], ['', 'bn']]);
+  assert.deepEqual(s.finals(), ['we will', ' meet you there']);
+});
+
 test('Android and iOS use one-phrase sessions', () => {
   const s = setup({ singleShot: true });
   s.dictation.start();
@@ -413,6 +427,24 @@ test('sessions that keep ending at once stop dictation with an explanation', () 
     assert.equal(s.errors().length, 1);
     assert.equal(s.dictation.listening, true);
   }
+});
+
+test('a session that heard something was no failed start, however short', () => {
+  const s = setup({ singleShot: true });
+  s.dictation.start();
+  for (let i = 0; i < 20; i++) {
+    s.Rec.last().say('phrase ' + i, true);
+    s.Rec.last().end();
+    s.clock.advance(TIMING.restart);
+  }
+  assert.deepEqual(s.errors(), []);
+  assert.equal(s.finals().length, 20);
+  // An empty result is not something heard: these sessions are the first ones to count.
+  const empty = () => { s.Rec.last().say(' ', true); s.Rec.last().end(); s.clock.advance(TIMING.restart); };
+  for (let i = 0; i < TIMING.quickEndLimit; i++) empty();
+  assert.deepEqual(s.errors(), []);
+  empty();
+  assert.deepEqual(s.errors(), ['unstable']);
 });
 
 test('a session that lasted a while resets the quick-end count', () => {
