@@ -103,7 +103,7 @@
   /* ---------- spacing ---------- */
   function tidy(t, dari) {
     t = t.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/[ \t]{2,}/g, ' ');
-    t = t.replace(/[ \t]+([,.?!।;:])/g, '$1');                              // no space before punctuation
+    t = t.replace(/[ \t]+([,?!।;:]|\.(?!\p{Nd}))/gu, '$1');                 // no space before punctuation (.5 is a number)
     t = t.replace(/([,?!।;:])\1+/g, '$1');                                  // no doubled punctuation
     t = t.replace(/([,?!।;])(?=[^\s,.?!।;:\d০-৯"')\]])/g, '$1 ');           // one space after punctuation
     if (dari) t = t.replace(/([ঀ-৿])\.(?=\s|$)/g, '$1।');
@@ -124,13 +124,19 @@
   }
 
   /* Brackets and quotation marks hold on to the words inside them: no space after an opening one, none before
-     a closing one. Which of the two a straight " is shows in what stands next to it: it opens behind a blank or
-     a bracket, and closes in front of a blank, a mark or the end. (Counting them would not do: the start of the
-     text may be out of sight, and the one in 5'6" opens nothing.) Nor does the bracket of a :( open anything. */
+     a closing one. Which of the two a straight one is shows in what stands next to it: it opens behind a blank or
+     a bracket, and closes in front of a blank or a mark. Where that does not tell, as in  said,"…  and  "…," said
+     or in front of an ending ("…"র), the number of them on the line does. (It would not do everywhere: the one in
+     5'6" is none, and the start of the text may be out of sight.) Nor does the bracket of a :( open anything. */
+  var unpaired = function (line) { return line.split('"').length % 2 === 0; };
   var opens = function (before) {
-    return (/[(\[{“‘]$/.test(before) && !/[:;=]['-]?[(\[{]$/.test(before)) || /(?:^|[\s(\[{“‘—–])"$/.test(before);
+    return (/[(\[{“‘]$/.test(before) && !/(?:^|\s)[:;=]['-]?[(\[{]$/.test(before)) || /(?:^|[\s(\[{“‘])["']$/.test(before) ||
+      (/[,:=—–-]"$/.test(before) && unpaired(before.split('\n').pop()));
   };
-  var closes = function (after) { return /^"(?=[\s.,;:!?।)\]}”’]|$)/.test(after); };
+  var closes = function (before, after) {
+    return /^["'](?=[\s.,;:!?।)\]}”’"'…—–-]|$)/.test(after) ||
+      (/^"/.test(after) && unpaired(before.split('\n').pop()) && unpaired(after.split('\n')[0]));
+  };
 
   /* Turns the recognizer's raw phrase into the text to insert after `before` (the text in front of the cursor).
      o.settings  the settings object (see DEFAULTS)
@@ -140,7 +146,8 @@
      o.after     the text behind the cursor, when the phrase goes into the middle of a text
      o.joined    true when the words before the cursor belong to the same phrase (live typing types it in pieces)
      o.note      optional object. note.auto is set to whether automatic punctuation closed the phrase, note.mark
-                 to whether the result starts with a spoken mark that is not in front of the cursor already */
+                 to whether an automatic mark in front of the cursor has to make way: the result starts with a
+                 spoken mark that is not there already, or with the dot of a number or a web address */
   function processPhrase(raw, before, o) {
     var S = o.settings, bn = o.lang === 'bn', auto = false;
     before = before || '';
@@ -169,13 +176,16 @@
       t = t.slice(1);
       mark = false;
     }
-    if (o.note) { o.note.auto = auto; o.note.mark = mark; }
+    // ".com" after a pause: the full stop the pause was given is the dot of the address. (.5 is a word of its own.)
+    var address = /\.$/.test(before) && /^\.\p{L}/u.test(t);
+    if (address) t = t.slice(1);
+    if (o.note) { o.note.auto = auto; o.note.mark = mark || /^\.[\p{L}\p{Nd}]/u.test(t); }
     if (!t) return '';   // nothing is left: the mark was there already, or a correction replaces the phrase with nothing
-    if (before && !/\s$/.test(before) && !/^[\s,.?!।;:)\]]/.test(t) && !opens(before)) t = ' ' + t;
+    if (before && !/\s$/.test(before) && !address && !/^(?:[\s,?!।;:)\]]|\.(?!\p{Nd}))/u.test(t) && !opens(before)) t = ' ' + t;
     if (/\s$/.test(before)) t = t.replace(/^[ \t]+/, '');
     // Into the middle of a text: keep the new words apart from the word that follows.
     if (S.autocorrect && o.after && !o.partial && /\S$/.test(t) && /^[^\s.,;:!?।)\]}”’]/.test(o.after) &&
-        !closes(o.after)) t += ' ';
+        !closes(before, o.after)) t += ' ';
     return t;
   }
 

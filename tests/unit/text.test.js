@@ -154,7 +154,10 @@ test('the caller can ask whether the phrase starts with a mark that can take the
   assert.deepEqual(ask('question mark exclamation mark', 'Is it done?'), ['!', false]);
   assert.deepEqual(ask('full stop full stop full stop', 'I was thinking.'), ['..', false]);
   assert.deepEqual(ask('full stop', 'Done.'), ['', false], 'nothing is left of the phrase');
-  assert.deepEqual(ask('.5 percent', 'It went up by.'), ['.5 percent.', false], 'a dot that belongs to a number');
+  // The dot of a number or a web address: with it, the automatic mark in front was one too many.
+  assert.deepEqual(ask('.5 percent', 'It went up by.'), [' .5 percent.', true]);
+  assert.deepEqual(ask('.com', 'Is it Amirus?'), ['.com.', true]);
+  assert.deepEqual(ask('.com', 'Amirus.'), ['com.', false], 'that is the dot of the address already');
   assert.deepEqual(ask(':) fine', 'Hello.'), [':) fine.', false], 'a face is no mark');
   assert.deepEqual(ask('and then', 'Done.'), [' And then.', false]);
 });
@@ -178,14 +181,23 @@ test('into the middle of a text: the new words are kept apart from the word behi
   assert.equal(say('thank you', 'Dear Rahim, ', '\nYours'), 'thank you.', 'the line ends here');
   assert.equal(say('thank you', 'Dear Rahim, ', ''), 'thank you.', 'nothing follows');
   assert.equal(say('thank you', '(he said ', ')'), 'thank you.', 'closing punctuation stays attached');
-  assert.equal(say('thank you', 'He said "', '" and left'), 'thank you.', 'the quotation mark behind the cursor closes the open one');
-  assert.equal(say('thank you', 'He said “', '” and left'), 'thank you.');
-  assert.equal(say('thank you', 'He said ‘', '’ and left'), 'thank you.');
-  assert.equal(say('thank you', 'I am 5\'6" tall. He said "', '" and left'), 'thank you.', 'whatever other marks the text has');
-  assert.equal(say('thank you', 'He said "', '".'), 'thank you.');
-  assert.equal(say('thank you', 'He said "', '"'), 'thank you.');
+  // The quotation mark behind the cursor closes the open one, whatever other marks the text has.
+  for (const before of ['He said "', 'I am 5\'6" tall. He said "', 'He said \'', 'He said “', 'He said ‘']) {
+    for (const mark of ['"', '\'', '”', '’']) {
+      for (const after of [' and left', '', '.', '\nNext line', '—and left', '-style', '…', '"', '\'']) {
+        assert.equal(say('thank you', before, mark + after), 'thank you.', before + '|' + mark + after);
+      }
+    }
+  }
+  // An ending can follow it directly: "…"র. Then the number of marks on the line tells.
+  const bangla = (raw, before, after) => T.processPhrase(raw, before, { settings, lang: 'bn', after });
+  assert.equal(bangla('আলো', '"প্রথম ', '"র সম্পাদক'), 'আলো।');
+  assert.equal(bangla('আলো', 'একটি 15" পর্দা\n"প্রথম ', '"র সম্পাদক\nএকটি 15" পর্দা'), 'আলো।', 'on that line only');
   assert.equal(say('then', 'First ', '"quoted" words'), 'then. ', 'a quotation mark that opens is a word like any other');
   assert.equal(say('then', 'The 15" one, ', '"quoted" words'), 'then. ', 'also with an inch mark in front');
+  assert.equal(say('then', 'One "quoted" word, ', '"another" one'), 'then. ');
+  assert.equal(say('then', 'First ', '\'quoted\' words'), 'then. ');
+  assert.equal(say('then', 'An open " on the line above\n', '"quoted\nand " below'), 'Then. ', 'only the line itself counts');
   assert.equal(say('new line', 'one', 'two'), '\n', 'a line break needs no space');
   assert.equal(say('thank', 'Dear Rahim, ', 'Yours', { partial: true }), 'thank', 'live typing is still in the middle of the phrase');
   assert.equal(T.processPhrase('আমি', '', { settings, lang: 'bn', after: 'ভাত' }), 'আমি। ');

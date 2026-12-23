@@ -131,6 +131,34 @@ test('a mark spoken after a pause takes the place of the one the pause got by it
   await becomes(() => text(page), 'Is it done?! I was thinking... You did what!?');
 });
 
+test('a pause in the middle of a decimal or a web address, and a quotation mark typed by hand', async t => {
+  const { page } = await open(t);
+  const voice = speech(page);
+  await page.click('#mic');
+  await page.click('#lang label:has(input[value="en"])');
+  await becomes(() => voice.lang(), 'en-US');
+  await voice.say('it went up by');
+  await becomes(() => text(page), 'It went up by.');
+  await voice.say('.5 percent');
+  await becomes(() => text(page), 'It went up by .5 percent.');
+  await voice.say('is it amirus');
+  await becomes(() => text(page), 'It went up by .5 percent. Is it amirus?');
+  await voice.say('.com');
+  await becomes(() => text(page), 'It went up by .5 percent. Is it amirus.com.');
+
+  await page.locator('#text').fill('');
+  await voice.say('he said comma');
+  await becomes(() => text(page), 'He said,');
+  await toEnd(page);
+  await page.keyboard.type('"');
+  await voice.say('we are going home comma');
+  await becomes(() => text(page), 'He said,"we are going home,');
+  await toEnd(page);
+  await page.keyboard.type('"');
+  await voice.say('and left');
+  await becomes(() => text(page), 'He said,"we are going home," and left.');
+});
+
 test('only the mark the pause itself added makes way, and only where the cursor is', async t => {
   const { page } = await open(t);
   const voice = speech(page);

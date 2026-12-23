@@ -580,16 +580,64 @@
     "java": false
   },
   {
-    "name": "en: a decimal that starts with its point keeps it, also after a full stop",
+    "name": "en: a decimal that starts with its point is a word of its own, also after a full stop",
     "raw": ".5 percent",
     "before": "The rate went up by.",
     "lang": "en",
-    "want": ".5 percent."
+    "want": " .5 percent.",
+    "legacy": false,
+    "java": false
   },
   {
-    "name": "en: a web address that starts with its dot keeps it, also after a full stop",
+    "name": "en: a decimal that starts with its point, in the middle of a phrase",
+    "raw": "it went up by .5 percent",
+    "before": "",
+    "lang": "en",
+    "want": "It went up by .5 percent.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: a decimal that starts with its point, in the middle of a phrase",
+    "raw": "আয় বেড়েছে .৫ ভাগ",
+    "before": "",
+    "lang": "bn",
+    "want": "আয় বেড়েছে .৫ ভাগ।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: a decimal that starts with its point, in Bengali digits",
+    "raw": ".5 ভাগ",
+    "before": "আয় বেড়েছে",
+    "lang": "bn",
+    "settings": {
+      "digits": "bn"
+    },
+    "want": " .৫ ভাগ।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: the ending of a web address after a pause: the full stop the pause got is its dot",
     "raw": ".com is the address",
     "before": "Amirus.",
+    "lang": "en",
+    "want": "com is the address.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: the ending of a web address belongs to the word in front of it",
+    "raw": ".com is the address",
+    "before": "Amirus",
+    "lang": "en",
+    "want": ".com is the address."
+  },
+  {
+    "name": "en: a full stop with a blank after it is not the dot of what follows",
+    "raw": ".com is the address",
+    "before": "This is Amirus. ",
     "lang": "en",
     "want": ".com is the address."
   },
@@ -726,6 +774,115 @@
     "before": "I lost :-(",
     "lang": "en",
     "want": " but I am fine."
+  },
+  {
+    "name": "en: no space after a quotation mark typed right behind a comma",
+    "raw": "we are going home",
+    "before": "He said,\"",
+    "lang": "en",
+    "want": "we are going home.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: no space after a quotation mark typed right behind a colon",
+    "raw": "আমি বাড়ি যাব",
+    "before": "তিনি বললেন:\"",
+    "lang": "bn",
+    "want": "আমি বাড়ি যাব।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "bn: no space after a quotation mark typed right behind a hyphen",
+    "raw": "আমি বাড়ি যাব",
+    "before": "তিনি বললেন-\"",
+    "lang": "bn",
+    "want": "আমি বাড়ি যাব।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after a quotation mark typed right behind a dash",
+    "raw": "we are going home",
+    "before": "He said—\"",
+    "lang": "en",
+    "want": "we are going home.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after a quotation mark typed right behind an equals sign",
+    "raw": "red",
+    "before": "color=\"",
+    "lang": "en",
+    "want": "red.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a space after a closing quotation mark behind a comma",
+    "raw": "he said",
+    "before": "\"I will come,\"",
+    "lang": "en",
+    "want": " he said."
+  },
+  {
+    "name": "en: a space after a closing quotation mark behind a dash",
+    "raw": "she left",
+    "before": "\"But I—\"",
+    "lang": "en",
+    "want": " she left."
+  },
+  {
+    "name": "en: an inch mark on an earlier line does not count",
+    "raw": "we are going home",
+    "before": "The screen is 15\" wide.\nHe said,\"",
+    "lang": "en",
+    "want": "we are going home.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after an opening single quotation mark",
+    "raw": "thank you",
+    "before": "He said '",
+    "lang": "en",
+    "want": "thank you.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a space after an apostrophe",
+    "raw": "hats",
+    "before": "The boys'",
+    "lang": "en",
+    "want": " hats."
+  },
+  {
+    "name": "bn: a bracket right behind a colon opens",
+    "raw": "আমি বাড়ি যাব",
+    "before": "নোট:(",
+    "lang": "bn",
+    "want": "আমি বাড়ি যাব।",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a bracket right behind an equals sign opens",
+    "raw": "a plus b",
+    "before": "f(x)=(",
+    "lang": "en",
+    "want": "a plus b.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a sad face at the start of the text",
+    "raw": "we lost",
+    "before": ":(",
+    "lang": "en",
+    "want": " we lost."
   },
   {
     "name": "en: a word with a capital further on keeps its small first letters",
