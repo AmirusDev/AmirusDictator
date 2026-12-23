@@ -72,7 +72,7 @@
     /* A session: {id, rec, lang, alive: it has shown a sign of life, heard: it has recognized something,
                    pending: the words it holds that are not final yet, since: when they last changed,
                    out: its finished phrases that have not been passed on yet, closed: nothing more is taken from it,
-                   late: it had its time to finish, nothing waits for it any more} */
+                   failed: when it reported an error, late: it had its time to finish, nothing waits for it any more} */
     var session = null;        // the current one
     var open = [];             // those with words still to come, oldest first: the current one, and stopped ones that are not done yet
     var made = 0;
@@ -103,7 +103,9 @@
       restartTimer = clock.setTimeout(function () { restartTimer = null; if (want) spawn(); }, ms);
     }
     function countQuickEnd(me) {
-      quickEnds = !me.heard && clock.now() - startedAt < TIMING.quickEnd ? quickEnds + 1 : 0;
+      // (Up to its error. Until it is given up on, one that does not say that it has ended takes a while.)
+      var over = me.failed === null ? clock.now() : me.failed;
+      quickEnds = !me.heard && over - startedAt < TIMING.quickEnd ? quickEnds + 1 : 0;
       if (quickEnds <= TIMING.quickEndLimit) return true;
       fail(typeof o.hidden === 'function' && o.hidden() ? 'hidden' : 'unstable');
       return false;
@@ -180,7 +182,7 @@
       if (!Ctor) { fail('unsupported'); return; }
       var cfg = o.config();
       var rec = new Ctor();
-      var me = {id: ++made, rec: rec, lang: cfg.lang, alive: false, heard: false, pending: '', since: 0, out: [], closed: false, late: false};
+      var me = {id: ++made, rec: rec, lang: cfg.lang, alive: false, heard: false, pending: '', since: 0, out: [], closed: false, failed: null, late: false};
       session = me;
       rec.lang = cfg.locale;
       rec.continuous = !!cfg.keepListening && !o.singleShot;
@@ -212,6 +214,7 @@
       rec.onspeechend = function () { if (session === me) { speechSince = 0; call('hearing', false); } };
       rec.onerror = function (e) {
         me.alive = true;
+        if (me.failed === null) me.failed = clock.now();
         release(me, true);
         if (session !== me) return;
         var code = e && e.error;

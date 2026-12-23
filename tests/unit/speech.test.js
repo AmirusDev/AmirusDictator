@@ -593,6 +593,29 @@ test('any error is the end of a session, whether it says so or not', () => {
   assert.equal(s.dictation.busy, false);
 });
 
+test('a session that fails at once is a failed start, also if it never says that it has ended', () => {
+  for (const code of ['aborted', 'no-speech']) {
+    const s = setup();
+    s.dictation.start();
+    const fail = after => {
+      s.clock.advance(after);
+      s.Rec.last().error(code);
+      s.clock.advance(TIMING.stopGrace + TIMING.restart);
+    };
+    for (let i = 0; i < TIMING.quickEndLimit; i++) fail(100);
+    fail(TIMING.quickEnd);   // this one had been listening
+    assert.deepEqual(s.errors(), []);
+    for (let i = 0; i < TIMING.quickEndLimit; i++) fail(100);
+    assert.equal(s.dictation.listening, true);
+    fail(100);
+    assert.deepEqual(s.errors(), ['unstable'], code);
+    assert.equal(s.dictation.listening, false);
+    assert.equal(s.Rec.made.length, 2 * TIMING.quickEndLimit + 2);
+    s.clock.advance(60000);
+    assert.equal(s.Rec.made.length, 2 * TIMING.quickEndLimit + 2, 'and it stays that way');
+  }
+});
+
 test('nothing more is expected from a recognizer whose window has closed', () => {
   const s = setup();
   s.Rec.likeChrome = true;
