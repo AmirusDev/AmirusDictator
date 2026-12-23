@@ -6,7 +6,7 @@ const browser = {
   self: 'readonly', globalThis: 'readonly', console: 'readonly', fetch: 'readonly', caches: 'readonly',
   setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
   matchMedia: 'readonly', URL: 'readonly', URLSearchParams: 'readonly', Blob: 'readonly', Request: 'readonly',
-  Response: 'readonly', EventSource: 'readonly', Promise: 'readonly', Set: 'readonly', Map: 'readonly',
+  Response: 'readonly', AbortController: 'readonly', EventSource: 'readonly', Promise: 'readonly', Set: 'readonly', Map: 'readonly',
   WeakMap: 'readonly', Event: 'readonly', CustomEvent: 'readonly', InputEvent: 'readonly', Node: 'readonly',
   HTMLElement: 'readonly', MutationObserver: 'readonly', getComputedStyle: 'readonly', requestAnimationFrame: 'readonly',
   DOMException: 'readonly', performance: 'readonly', queueMicrotask: 'readonly', CSSStyleSheet: 'readonly',

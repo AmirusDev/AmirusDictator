@@ -55,6 +55,8 @@ async function startSite({ root, caching } = {}) {
       releases.push(release);
       return Object.assign(() => { held.delete(address); release(); }, { waiting: () => hold.waiting });
     },
+    /* Answers new requests again. Those that are being held stay without an answer until the end of the test. */
+    answerNew() { held.clear(); },
     /* answer(pathname) gives 0 to serve the file, or the status to send in its place (301 leads to the privacy page),
        'half' for a connection that breaks off in the middle of the file, or 'stall' for one over which nothing more
        comes from there on. */
@@ -84,7 +86,8 @@ async function ownSite(t, { worker, caching } = {}) {
   if (worker) edit('sw.js', worker);
   const site = await startSite({ root: folder, caching });
   t.after(async () => { await site.close(); fs.rmSync(folder, { recursive: true, force: true }); });
-  return Object.assign(site, { edit });
+  const add = (file, text) => fs.writeFileSync(path.join(folder, file), text);
+  return Object.assign(site, { edit, add });
 }
 
 /* The next release: the page gets a new element and app.js fills it in, so neither works with the other's old half. */
@@ -125,6 +128,8 @@ const title = page => () => page.locator('#settingsTitle').textContent();
 test('after one visit the app opens and works with no connection', { skip }, async t => {
   const { page, context } = await visit(t);
   assert.deepEqual(await page.evaluate(() => caches.keys()), ['amirus-dictator-v2']);
+  const [worker] = context.serviceWorkers();
+  await worker.evaluate(() => { self.loose = []; self.addEventListener('unhandledrejection', event => { self.loose.push(String(event.reason)); }); });
   await context.setOffline(true);
 
   await page.reload();
@@ -156,6 +161,7 @@ test('after one visit the app opens and works with no connection', { skip }, asy
   await page.goto(app.url + 'no/such/page');
   await becomes(() => page.url(), app.url);
   await becomes(() => page.locator('#text').inputValue(), 'written offline');
+  assert.deepEqual(await worker.evaluate(() => self.loose), [], 'the service worker is prepared for every failure');
 });
 
 test('an update on the server reaches the user on the next online visit, and stays when they go offline', { skip }, async t => {
@@ -220,6 +226,7 @@ async function slowVisit(t, { ids }) {
   mark = site.served();
   release();
   await renewed(second, mark);
+  assert.equal(await newScript(second), false, 'the page from the copy, now that the copy is another one');
   release = site.hold('/');
   await second.reload();
   await becomes(status(second), 'Ready');
@@ -418,17 +425,84 @@ test('a page whose scripts or styles do not come is opened from the stored copy 
   }
 });
 
-test('the scripts are asked for together with the page, not after it', { skip }, async t => {
+test('a request that never gets an answer does not stand in the way of the next visits for long', { skip }, async t => {
+  // The browser lets a second request for the same file wait for the first one.
+  const worker = js => js.replace('const LIMIT = 120000;', 'const LIMIT = 5500;');
+  await Promise.all([
+    // The page needs this one…
+    ['/core/text.js', 'page A, script A'],
+    // …and only the renewal of the copy asks for these.
+    ['/index.html', 'page B, script B'],
+    ['/icons/icon-512.png', 'page B, script B'],
+  ].map(async ([file, first]) => {
+    const site = await ownSite(t, { worker });
+    const { page, problems } = await visit(t, site);
+    publish(site);
+    const stuck = site.hold(file);
+    await page.goto(site.url);
+    await becomes(status(page), 'Ready');
+    assert.equal(await running(page), first);
+    await holds(() => stuck.waiting(), `${file} has been asked for`);
+    site.answerNew();   // from here on, only the request that is already held stays without an answer
+    await pause(6000);
+    const mark = site.served();
+    await page.goto(site.url);
+    await becomes(() => running(page), 'page B, script B', `the first request for ${file} has been dropped`);
+    await renewed(page, mark);
+    assert.deepEqual(problems, []);
+  }));
+});
+
+test('a later release may take a script away', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, problems } = await visit(t, site);
+  // What was in it is a part of another script now.
+  site.edit('core/speech.js', js => js + '\n' + fs.readFileSync(path.join(ROOT, 'core/live.js'), 'utf8'));
+  site.edit('index.html', html => html.replace(/<script [^>]*src="core\/live\.js"><\/script>\n/, ''));
+  site.fail(pathname => pathname === '/core/live.js' ? 404 : 0);
+  publish(site);
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page B, script B', 'the page does not name it, so it is not missed');
+  assert.deepEqual(problems, []);
+});
+
+test('a later release may bring a script that this one does not know', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, context, problems } = await visit(t, site);
+  site.add('core/more.js', "window.more = 'more';\n");
+  site.edit('index.html', html => html.replace('<script defer src="app.js">', '<script defer src="core/more.js"></script>\n$&'));
+  site.edit('app.js', js => 'window.more.trim();\n' + js);
+  publish(site);
+  // It is waited for like the others…
+  const release = site.hold('/core/more.js');
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page A, script A');
+  release();
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page B, script B');
+  // …but the copy would be useless without it, and only the service worker of that release knows that it belongs to it.
+  await pause(4000);
+  await context.setOffline(true);
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page A, script A');
+  assert.deepEqual(problems, []);
+});
+
+test('the scripts and styles are asked for together with the page, not after it', { skip }, async t => {
   const site = await ownSite(t);
   const { page } = await visit(t, site);
-  const html = site.hold('/'), script = site.hold('/app.js');
+  const html = site.hold('/'), parts = ['/app.js', '/core/tokens.css'].map(site.hold);
   const going = page.goto(site.url);
-  await holds(() => html.waiting() > 0 && script.waiting() > 0);
+  await holds(() => html.waiting() > 0 && parts.every(part => part.waiting() > 0));
   html();
-  script();
+  for (const part of parts) part();
   await going;
   await becomes(status(page), 'Ready');
-  assert.equal(script.waiting(), 1, 'and only once');
+  assert.deepEqual(parts.map(part => part.waiting()), [1, 1], 'and only once');
 });
 
 test('a page that arrives only in part is opened from the stored copy', { skip }, async t => {
@@ -446,13 +520,48 @@ test('a page that arrives only in part is opened from the stored copy', { skip }
 });
 
 test('if the browser\'s storage stops working, the app still opens from the server', { skip }, async t => {
-  const { page, context, problems } = await visit(t);
+  const site = await ownSite(t, { caching: 'max-age=600' });
+  const { page, context, problems } = await visit(t, site);
   const [worker] = context.serviceWorkers();
   await worker.evaluate(() => { self.caches.open = () => Promise.reject(new Error('storage is failing')); });
   await page.reload();
   await becomes(status(page), 'Ready');
-  await page.goto(app.url + 'privacy.html');
+  await page.goto(site.url + 'privacy.html');
   assert.match(await page.locator('h1').textContent(), /Privacy/);
+
+  // A new page does not get the old scripts that the browser may still use.
+  publish(site);
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page B, script B');
+  assert.deepEqual(problems, []);
+});
+
+test('if the browser has trouble reading the stored files, the app still opens with no connection', { skip }, async t => {
+  const { page, context, problems } = await visit(t);
+  const [worker] = context.serviceWorkers();
+  await context.setOffline(true);
+  // It cannot read all of them at once…
+  await worker.evaluate(() => {
+    const all = self.Cache.prototype.matchAll;
+    self.Cache.prototype.matchAll = () => Promise.reject(new Error('too much at once'));
+    self.mend = () => { self.Cache.prototype.matchAll = all; };
+  });
+  await page.reload();
+  await becomes(status(page), 'Ready');
+
+  // …or it can, but then one of them only at the second try.
+  await worker.evaluate(() => {
+    self.mend();
+    const read = self.Response.prototype.arrayBuffer;
+    self.failed = 0;
+    self.Response.prototype.arrayBuffer = function () {
+      return this.url.endsWith('/app.js') && !self.failed++ ? Promise.reject(new Error('not now')) : read.call(this);
+    };
+  });
+  await page.reload();
+  await becomes(status(page), 'Ready');
+  assert.equal(await worker.evaluate(() => self.failed), 2);
   assert.deepEqual(problems, []);
 });
 
@@ -507,9 +616,12 @@ test('a page that is not part of the stored copy is waited for, however slow the
 
 test('downloads are never stored, and neither is anything else that is not part of the app', { skip }, async t => {
   const { page } = await visit(t);
-  const mark = app.served();
-  await page.evaluate(() => Promise.all(['AmirusDictatorExtension.zip', 'sw.js', 'boot.js?x=1', '404.html', 'README.md', 'no-such-file.js']
+  const mark = app.served(), throughWorker = new Map();
+  page.on('response', answer => throughWorker.set(path.basename(new URL(answer.url()).pathname), answer.fromServiceWorker()));
+  await page.evaluate(() => Promise.all(['AmirusDictatorHelper.exe', 'AmirusDictator.apk', 'AmirusDictatorExtension.zip', 'sw.js', 'boot.js?x=1', '404.html', 'README.md', 'no-such-file.js']
     .map(name => fetch(name).then(r => r.arrayBuffer()))));
+  // Downloads may take as long as they need: they do not even go through the service worker.
+  assert.deepEqual(['AmirusDictatorHelper.exe', 'AmirusDictator.apk', 'AmirusDictatorExtension.zip', 'README.md'].map(name => throughWorker.get(name)), [false, false, false, true]);
   await page.goto(app.url + '?utm_source=somewhere');
   await renewed(page, mark);
   assert.deepEqual(await stored(page), STORED);

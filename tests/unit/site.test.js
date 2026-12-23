@@ -64,8 +64,15 @@ test('the service worker keeps every file the app needs to start', () => {
   const list = shell();
   assert.equal(new Set(list).size, list.length, 'no file is listed twice');
   for (const file of list) if (file !== './') assert.ok(exists(file), `sw.js lists ${file}, which does not exist`);
-  const needed = references(read('index.html')).filter(ref => /\.(?:js|css|woff2|webmanifest|html|svg)$/.test(ref) || /^icons\/(?:favicon|apple)/.test(ref));
-  for (const ref of needed) assert.ok(list.includes(ref), `${ref} is used by index.html but missing from SHELL in sw.js`);
+  for (const page of PAGES) {
+    const needed = references(read(page)).filter(ref => /\.(?:js|css|woff2|webmanifest|html|svg)$/.test(ref) || /^icons\/(?:favicon|apple)/.test(ref));
+    for (const ref of needed) assert.ok(list.includes(ref), `${ref} is used by ${page} but missing from SHELL in sw.js`);
+    // It reads from the page which scripts and styles belong to it, and has to find all of them.
+    const pattern = /html\.match\(\/(.+)\/g\)/.exec(read('sw.js'));
+    assert.ok(pattern, 'sw.js looks for them');
+    const parts = read(page).match(new RegExp(pattern[1], 'g')).map(found => found.split('"')[1]);
+    assert.deepEqual(parts.sort(), needed.filter(ref => /\.(?:js|css)$/.test(ref)).sort(), `the parts of ${page}`);
+  }
   for (const m of read('core/tokens.css').matchAll(/url\(\.\.\/([^)]+)\)/g)) assert.ok(list.includes(m[1]), `${m[1]} is used by tokens.css but missing from SHELL`);
 });
 
