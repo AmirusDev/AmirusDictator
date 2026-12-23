@@ -578,5 +578,162 @@
     "want": "ধন্যবাদ",
     "legacy": false,
     "java": false
+  },
+  {
+    "name": "en: a decimal that starts with its point keeps it, also after a full stop",
+    "raw": ".5 percent",
+    "before": "The rate went up by.",
+    "lang": "en",
+    "want": ".5 percent."
+  },
+  {
+    "name": "en: a web address that starts with its dot keeps it, also after a full stop",
+    "raw": ".com is the address",
+    "before": "Amirus.",
+    "lang": "en",
+    "want": ".com is the address."
+  },
+  {
+    "name": "en: three dots after a pause: the one the pause got counts as the first",
+    "raw": "full stop full stop full stop",
+    "before": "I was thinking.",
+    "lang": "en",
+    "want": "..",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a question mark and an exclamation mark after a pause",
+    "raw": "question mark exclamation mark",
+    "before": "Is it done?",
+    "lang": "en",
+    "want": "!",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: exclamation mark after a pause is not doubled",
+    "raw": "exclamation mark",
+    "before": "Stop!",
+    "lang": "en",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: semicolon after a semicolon is not doubled",
+    "raw": "semicolon",
+    "before": "One;",
+    "lang": "en",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: colon after a colon is not doubled",
+    "raw": "colon",
+    "before": "Dear Sir:",
+    "lang": "en",
+    "want": "",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: a space after a closing quotation mark, with an inch mark earlier in the text",
+    "raw": "and left",
+    "before": "I am 5'6\" tall. He said \"thank you.\"",
+    "lang": "en",
+    "want": " and left."
+  },
+  {
+    "name": "en: a space after a closing quotation mark whose opening one is out of sight",
+    "raw": "and left",
+    "before": "and this is the last line of it.\"",
+    "lang": "en",
+    "want": " and left."
+  },
+  {
+    "name": "en: a space after an inch mark",
+    "raw": "wide",
+    "before": "The screen is 15\"",
+    "lang": "en",
+    "want": " wide."
+  },
+  {
+    "name": "en: no space after an opening quotation mark, with an inch mark earlier in the text",
+    "raw": "thank you",
+    "before": "I am 5'6\" tall. He said \"",
+    "lang": "en",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "thank you",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after a quotation mark that opens the text",
+    "raw": "thank you",
+    "before": "\"",
+    "lang": "en",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "thank you",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after an opening square bracket",
+    "raw": "hello",
+    "before": "See [",
+    "lang": "en",
+    "want": "hello.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after an opening curly bracket",
+    "raw": "hello",
+    "before": "See {",
+    "lang": "en",
+    "want": "hello.",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: no space after an opening single curly quote",
+    "raw": "hello",
+    "before": "He said ‘",
+    "lang": "en",
+    "settings": {
+      "autoPunct": false
+    },
+    "want": "hello",
+    "legacy": false,
+    "java": false
+  },
+  {
+    "name": "en: the bracket of a sad face opens nothing",
+    "raw": "but i am fine",
+    "before": "I lost :(",
+    "lang": "en",
+    "want": " but I am fine."
+  },
+  {
+    "name": "en: the bracket of a sad face with a nose opens nothing",
+    "raw": "but i am fine",
+    "before": "I lost :-(",
+    "lang": "en",
+    "want": " but I am fine."
+  },
+  {
+    "name": "en: a word with a capital further on keeps its small first letters",
+    "raw": "macOS is fine",
+    "before": "",
+    "lang": "en",
+    "want": "macOS is fine.",
+    "legacy": false,
+    "java": false
   }
 ]

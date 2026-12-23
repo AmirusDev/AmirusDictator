@@ -408,6 +408,16 @@ test('Windows helper', async t => {
     const problems = watch(floating);
     await becomes(() => floating.locator('#fs').textContent(), 'Listening · বাংলা');
     assert.equal(await floating.locator('html').getAttribute('data-theme'), 'dark');
+    const look = (frame, selector) => frame.locator(selector).evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.width, style.borderRadius, style.backgroundColor, style.fontFamily];
+    });
+    assert.equal((await look(floating, '#fm'))[0], '64px');
+    assert.equal((await look(floating, 'body'))[2], (await look(page, 'body'))[2], 'the colors of the page');
+    assert.equal((await look(floating, 'body'))[3], (await look(page, 'body'))[3], 'and its fonts');
+    await holds(() => floating.evaluate(() => [...document.fonts].some(font => font.status === 'loaded')), 'which are found where the page has them');
+    assert.deepEqual(await floating.evaluate(() => performance.getEntriesByType('resource').map(file => file.name).filter(name => name.endsWith('.css'))), [],
+      'it has its looks from the page: the service worker does not serve this window, and the server may be slow');
     assert.equal(await floating.title(), 'Amirus Dictator');
     await speech(floating).ready();   // the little window listens itself, so it keeps going behind other apps
     assert.equal(await speech(page).active(), false);

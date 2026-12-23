@@ -36,15 +36,27 @@ self.addEventListener('activate', event => {
       .then(() => self.clients.claim()));
 });
 
-/* The stored copy of a file. Whatever follows a "?" in the address is ignored: the helper's mic window is the page
-   with ?mini=1, and links from other sites often add a tag of their own. */
-async function copy(request) {
+/* The stored copy of a file, passed through `use` if there is one. Whatever follows a "?" in the address is ignored:
+   the helper's mic window is the page with ?mini=1, and links from other sites often add a tag of their own. */
+async function copy(request, use) {
   try {
     const cache = await caches.open(CACHE);
-    return await cache.match(request, { ignoreSearch: true, ignoreVary: true });
+    const stored = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
+    return stored && use ? await use(stored) : stored;
   } catch (err) {
     return undefined;   // the browser's storage is failing: the server can still answer
   }
+}
+
+/* The complete file, marked so that the browser asks for it anew with every page. GitHub Pages lets a browser use a
+   file again for ten minutes. For a script that a tab still has in its memory the browser would then not even ask
+   here, and put the script of one release into the page of another. (To ask costs next to nothing: within those ten
+   minutes the browser answers this worker without going to the server.) */
+async function whole(answer) {
+  if (answer.status !== 200) return answer;
+  const headers = { 'Cache-Control': 'no-cache' }, type = answer.headers.get('Content-Type');
+  if (type) headers['Content-Type'] = type;
+  return new Response(await answer.arrayBuffer(), { headers });
 }
 
 /* Where each open page came from, the copy or the server, so that its scripts come from the same place. A browser
@@ -59,8 +71,9 @@ function opened(event, source) {
   if (pages.size > 50) pages.delete(pages.keys().next().value);
 }
 
-/* Renewing the copy waits until the page that reached the server has finished loading. The page's own requests come
-   first, and by then the browser holds most files and only has to ask the server whether they have changed. */
+/* Renewing the copy waits until the page that reached the server has finished loading, and any other page that is on
+   its way. The pages' own requests come first, and by then the browser holds most files and only has to ask the
+   server whether they have changed. */
 let loading = 0, due = null, begin = null, timer = 0;
 function settle() {
   clearTimeout(timer);
@@ -71,9 +84,11 @@ function renewSoon() {
   settle();
   return due;
 }
-function ask(request) {
+/* Asks the server. `use` works on the answer; until that is done, the file counts as still loading. */
+function ask(request, use) {
   loading++;
-  const answer = fetch(request);
+  clearTimeout(timer);
+  const answer = fetch(request).then(use);
   const done = () => { loading--; settle(); };
   answer.then(done, done);
   return answer;
@@ -91,7 +106,11 @@ async function page(event) {
     const tooSlow = new Promise(resolve => { limit = setTimeout(resolve, WAIT); });
     try { answer = await Promise.race([server, tooSlow]); } catch (err) { /* no connection */ }
     clearTimeout(limit);
-    if (!answer || answer.status >= 500) { opened(event, 'copy'); return stored; }
+    if (!answer || answer.status >= 500) {
+      opened(event, 'copy');
+      // Read again: the copy may have been renewed while the server was given its time, and so are the scripts in it.
+      return (await copy(request)) || stored;
+    }
   } else {
     // A page the copy does not hold is waited for, however long it takes.
     try { answer = await server; } catch (err) {
@@ -108,15 +127,15 @@ async function file(event) {
   const request = event.request;
   settle();   // a page is loading: not the moment to renew the copy
   if (((event.clientId && pages.get(event.clientId)) || latest) === 'copy') {
-    const stored = await copy(request);
+    const stored = await copy(request, whole);
     if (stored) return stored;
   }
-  const server = ask(request);
+  const server = ask(request, whole);
   let answer;
-  try { answer = await server; } catch (err) { /* no connection */ }
+  try { answer = await server; } catch (err) { /* no connection, or it broke off in the middle of the file */ }
   if (answer && answer.status < 500) return answer;
   // The server cannot deliver the file. The copy may belong to another release than the page, but it beats nothing.
-  return (await copy(request)) || answer || server;
+  return (await copy(request, whole)) || answer || server;
 }
 
 self.addEventListener('fetch', event => {

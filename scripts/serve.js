@@ -19,9 +19,10 @@ const TYPES = {
 const PREFIX = '/AmirusDictator';
 
 /* Serves `root` (the repository by default) and resolves with {server, port, url}. Port 0 picks a free one.
-   before(req, res, pathname) is for tests: it may hold a request back (by returning a promise) or answer it itself
-   (by returning true). */
-function startServer({ port = 5173, root = path.resolve(__dirname, '..'), host = '127.0.0.1', before } = {}) {
+   The last two are for tests. before(req, res, pathname) may hold a request back (by returning a promise) or answer
+   it itself (by returning true). caching: how long browsers may keep a file; here they keep nothing, so that a
+   change shows at once, and GitHub Pages says 'max-age=600'. */
+function startServer({ port = 5173, root = path.resolve(__dirname, '..'), host = '127.0.0.1', before, caching = 'no-store' } = {}) {
   const base = path.resolve(root);
   const server = http.createServer(async (req, res) => {
     let pathname;
@@ -47,7 +48,7 @@ function startServer({ port = 5173, root = path.resolve(__dirname, '..'), host =
     res.writeHead(200, {
       'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': 'no-store',
+      'Cache-Control': caching,
     });
     if (req.method === 'HEAD') { res.end(); return; }
     fs.createReadStream(file).pipe(res);

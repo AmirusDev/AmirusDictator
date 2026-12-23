@@ -14,10 +14,10 @@ const ENGINE = process.env.BROWSER || 'chromium';
 const FAKE_SPEECH = path.join(__dirname, 'fake-speech.js');
 
 /* Starts the server and the browser. One per test file. root: serve this folder instead of the repository.
-   before: a function that sees every request first and may delay or answer it (see scripts/serve.js). */
-async function startApp({ root, before } = {}) {
+   before, caching: see scripts/serve.js. */
+async function startApp({ root, before, caching } = {}) {
   if (!playwright[ENGINE]) throw new Error(`BROWSER=${ENGINE}: use chromium, webkit or firefox`);
-  const served = await startServer({ port: 0, root, before });
+  const served = await startServer({ port: 0, root, before, caching });
   const browser = await playwright[ENGINE].launch();
   return {
     engine: ENGINE,

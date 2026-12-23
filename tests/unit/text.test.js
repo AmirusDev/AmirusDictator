@@ -113,6 +113,12 @@ test('replaceBounded matches what a lookbehind would do in the awkward cases', (
   for (const text of ['xab ab ab', 'ab ab ab ab', 'ab ab', 'cab ab']) {
     assert.equal(T.replaceBounded(text, pair(), notAfterWord, 'P', false), text.replace(legacyPair, () => 'P'), JSON.stringify(text));
   }
+  // The search goes on right behind the first character of a match that was refused: the next one can start there.
+  const dashes = () => /--(?![\p{L}\p{M}\p{N}])/gu;
+  const legacyDashes = /(?<![\p{L}\p{M}\p{N}])--(?![\p{L}\p{M}\p{N}])/gu;
+  for (const text of ['x---', 'x----', '---', 'x-- --']) {
+    assert.equal(T.replaceBounded(text, dashes(), notAfterWord, 'D', false), text.replace(legacyDashes, 'D'), JSON.stringify(text));
+  }
   // A match that starts with a character of two units (an emoji) and is refused must not be found again and again.
   const emoji = () => /😀(?![\p{L}\p{M}\p{N}])/giu;
   const legacyEmoji = /(?<![\p{L}\p{M}\p{N}])😀(?![\p{L}\p{M}\p{N}])/giu;
@@ -139,6 +145,20 @@ test('the caller can ask whether automatic punctuation closed the phrase', () =>
   assert.equal(ask('আমি যাব', '', { settings: settingsFor({ autoPunct: false }) }), false);
 });
 
+test('the caller can ask whether the phrase starts with a mark that can take the place of an automatic one', () => {
+  const settings = settingsFor();
+  const ask = (raw, before) => { const note = {}; const chunk = T.processPhrase(raw, before, { settings, lang: 'en', note }); return [chunk, note.mark]; };
+  assert.deepEqual(ask('comma and then', 'Done.'), [', and then.', true]);
+  assert.deepEqual(ask('question mark exclamation mark', 'Is it done.'), ['?!', true]);
+  // The mark was there already: what follows it goes on from there, and it has to stay.
+  assert.deepEqual(ask('question mark exclamation mark', 'Is it done?'), ['!', false]);
+  assert.deepEqual(ask('full stop full stop full stop', 'I was thinking.'), ['..', false]);
+  assert.deepEqual(ask('full stop', 'Done.'), ['', false], 'nothing is left of the phrase');
+  assert.deepEqual(ask('.5 percent', 'It went up by.'), ['.5 percent.', false], 'a dot that belongs to a number');
+  assert.deepEqual(ask(':) fine', 'Hello.'), [':) fine.', false], 'a face is no mark');
+  assert.deepEqual(ask('and then', 'Done.'), [' And then.', false]);
+});
+
 test('a replacement is inserted literally, even when it looks like a pattern', () => {
   const settings = settingsFor({ replacements: 'price = $& $1 \\n', autoPunct: false, autocorrect: false });
   assert.equal(T.processPhrase('the price', '', { settings, lang: 'en' }), 'the $& $1 \\n');
@@ -160,7 +180,12 @@ test('into the middle of a text: the new words are kept apart from the word behi
   assert.equal(say('thank you', '(he said ', ')'), 'thank you.', 'closing punctuation stays attached');
   assert.equal(say('thank you', 'He said "', '" and left'), 'thank you.', 'the quotation mark behind the cursor closes the open one');
   assert.equal(say('thank you', 'He said “', '” and left'), 'thank you.');
+  assert.equal(say('thank you', 'He said ‘', '’ and left'), 'thank you.');
+  assert.equal(say('thank you', 'I am 5\'6" tall. He said "', '" and left'), 'thank you.', 'whatever other marks the text has');
+  assert.equal(say('thank you', 'He said "', '".'), 'thank you.');
+  assert.equal(say('thank you', 'He said "', '"'), 'thank you.');
   assert.equal(say('then', 'First ', '"quoted" words'), 'then. ', 'a quotation mark that opens is a word like any other');
+  assert.equal(say('then', 'The 15" one, ', '"quoted" words'), 'then. ', 'also with an inch mark in front');
   assert.equal(say('new line', 'one', 'two'), '\n', 'a line break needs no space');
   assert.equal(say('thank', 'Dear Rahim, ', 'Yours', { partial: true }), 'thank', 'live typing is still in the middle of the phrase');
   assert.equal(T.processPhrase('আমি', '', { settings, lang: 'bn', after: 'ভাত' }), 'আমি। ');

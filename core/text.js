@@ -124,9 +124,13 @@
   }
 
   /* Brackets and quotation marks hold on to the words inside them: no space after an opening one, none before
-     a closing one. A straight " opens when the ones before it are paired, and closes when one is still open. */
-  var quoteOpen = function (text) { return text.split('"').length % 2 === 0; };
-  var opens = function (before) { return /[(\[{“‘]$/.test(before) || (/"$/.test(before) && quoteOpen(before)); };
+     a closing one. Which of the two a straight " is shows in what stands next to it: it opens behind a blank or
+     a bracket, and closes in front of a blank, a mark or the end. (Counting them would not do: the start of the
+     text may be out of sight, and the one in 5'6" opens nothing.) Nor does the bracket of a :( open anything. */
+  var opens = function (before) {
+    return (/[(\[{“‘]$/.test(before) && !/[:;=]['-]?[(\[{]$/.test(before)) || /(?:^|[\s(\[{“‘—–])"$/.test(before);
+  };
+  var closes = function (after) { return /^"(?=[\s.,;:!?।)\]}”’]|$)/.test(after); };
 
   /* Turns the recognizer's raw phrase into the text to insert after `before` (the text in front of the cursor).
      o.settings  the settings object (see DEFAULTS)
@@ -134,7 +138,9 @@
      o.partial   true while the phrase is still being spoken (live typing): no closing punctuation is added
      o.whole     the full phrase when only its tail is being typed, so a question is still spotted
      o.after     the text behind the cursor, when the phrase goes into the middle of a text
-     o.note      optional object; note.auto is set to whether automatic punctuation closed the phrase */
+     o.joined    true when the words before the cursor belong to the same phrase (live typing types it in pieces)
+     o.note      optional object. note.auto is set to whether automatic punctuation closed the phrase, note.mark
+                 to whether the result starts with a spoken mark that is not in front of the cursor already */
   function processPhrase(raw, before, o) {
     var S = o.settings, bn = o.lang === 'bn', auto = false;
     before = before || '';
@@ -155,19 +161,21 @@
       if (ctx === '' || /[.?!।\n]$/.test(ctx)) t = t.replace(/^(\s*)([a-z])(?![a-z]*[A-Z])/, function (m, s, c) { return s + c.toUpperCase(); });
       t = t.replace(/([.?!।]\s+|\n)([a-z])(?![a-z]*[A-Z])/g, function (m, p, c) { return p + c.toUpperCase(); }).replace(/\bi\b/g, 'I');
     }
-    if (o.note) o.note.auto = auto;
-    if (!t) return '';   // a correction can replace the whole phrase with nothing
     // A mark spoken after a pause meets the mark the pause was given ("…যাব।" and then "দাঁড়ি"): once is enough.
-    var prev = before.replace(/[ \t]+$/, '').slice(-1);
-    if (prev && /[,.?!।;:]/.test(prev) && t.charAt(0) === prev) {
+    // (A mark stands by itself: the dot of .5 or .com belongs to the word, and the colon of a :) to the face.)
+    // Within one phrase a repeated mark is only taken out where tidy() does it, which leaves "wait..." alone.
+    var mark = /^[,.?!।;:](?=[\s,.?!।;:]|$)/.test(t), prev = before.replace(/[ \t]+$/, '').slice(-1);
+    if (mark && t.charAt(0) === prev && (!o.joined || (S.autocorrect && prev !== '.'))) {
       t = t.slice(1);
-      if (!t) return '';
+      mark = false;
     }
+    if (o.note) { o.note.auto = auto; o.note.mark = mark; }
+    if (!t) return '';   // nothing is left: the mark was there already, or a correction replaces the phrase with nothing
     if (before && !/\s$/.test(before) && !/^[\s,.?!।;:)\]]/.test(t) && !opens(before)) t = ' ' + t;
     if (/\s$/.test(before)) t = t.replace(/^[ \t]+/, '');
     // Into the middle of a text: keep the new words apart from the word that follows.
     if (S.autocorrect && o.after && !o.partial && /\S$/.test(t) && /^[^\s.,;:!?।)\]}”’]/.test(o.after) &&
-        !(o.after.charAt(0) === '"' && quoteOpen(before + t))) t += ' ';
+        !closes(o.after)) t += ' ';
     return t;
   }
 

@@ -65,15 +65,15 @@
         // Never stop right after the first word of a two-word command ("new" of "new line").
         while (n > typed.length && Text.CMD_FIRST.has(norm(words[n - 1]))) n--;
         if (n <= typed.length) return;
-        var chunk = words.slice(typed.length, n);
+        var chunk = words.slice(typed.length, n), joined = typed.length > 0;
         typed = typed.concat(chunk);
-        send(Text.processPhrase(chunk.join(' '), ctx, {settings: S, lang: lang, partial: true}));
+        send(Text.processPhrase(chunk.join(' '), ctx, {settings: S, lang: lang, partial: true, joined: joined}));
       },
       /* A finished phrase: type what live typing has not typed yet. */
       final: function (raw, lang) {
         var S = o.settings();
-        var fwords = wordsOf(raw), rest = fwords.slice(seam(fwords)).join(' ');
-        if (rest) send(Text.processPhrase(rest, ctx, {settings: S, lang: lang, whole: raw}));
+        var fwords = wordsOf(raw), from = seam(fwords), rest = fwords.slice(from).join(' ');
+        if (rest) send(Text.processPhrase(rest, ctx, {settings: S, lang: lang, whole: raw, joined: from > 0}));
         else if (typed.length && S.autoPunct && !/[.?!।]\s*$/.test(ctx)) send(Text.endMark(raw, lang === 'bn', S));
         // Words typed past the end of this phrase already belong to the next one.
         typed = typed.slice(fwords.length);

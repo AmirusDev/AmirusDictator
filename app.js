@@ -230,7 +230,7 @@
     if (!chunk) return;
     // "…যাব" (a pause, so the phrase is closed with ।) and then "কমা": the spoken mark takes the place of the
     // automatic one, as long as nothing else has happened to the text since.
-    if (autoMark && autoMark.value === ta.value && sel.a === sel.b && /^[,.?!।;:]/.test(chunk) &&
+    if (autoMark && autoMark.value === ta.value && sel.a === sel.b && note.mark &&
         before.replace(/[ \t]+$/, '').length === autoMark.at + 1) before = before.slice(0, autoMark.at);
     pushUndo();
     setText(before + chunk + after, before.length + chunk.length);
@@ -528,11 +528,12 @@
       const d = win.document;
       d.documentElement.lang = 'en';
       d.documentElement.setAttribute('data-theme', root.getAttribute('data-theme'));
-      document.querySelectorAll('link[rel="stylesheet"]').forEach(sheet => {
-        const link = d.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = sheet.href;   // already absolute
-        d.head.append(link);
+      // The page's own style sheets, copied over: the service worker does not serve this window, so asking for them
+      // would show it bare for a moment, and for good when the connection is down.
+      d.adoptedStyleSheets = Array.from(document.styleSheets, sheet => {
+        const twin = new win.CSSStyleSheet({baseURL: sheet.href});
+        twin.replaceSync(Array.from(sheet.cssRules, rule => rule.cssText).join('\n'));
+        return twin;
       });
       d.title = 'Amirus Dictator';
       d.body.className = 'pip';

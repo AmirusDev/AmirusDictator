@@ -115,6 +115,20 @@ test('a mark spoken after a pause takes the place of the one the pause got by it
   await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো।', 'Undo gives the automatic mark back');
   await voice.say('প্রশ্নবোধক চিহ্ন');     // …as the automatic mark it was: said again, the spoken mark takes its place again
   await becomes(() => text(page), 'আমি আজ স্কুলে যাব, তুমি থাকো?');
+
+  // Several marks in one go: the automatic one counts as the first of them when it is the same, and only then.
+  await page.click('#clear');
+  await page.click('#lang label:has(input[value="en"])');
+  await becomes(() => voice.lang(), 'en-US');
+  await voice.say('is it done');
+  await voice.say('question mark exclamation mark');
+  await becomes(() => text(page), 'Is it done?!');
+  await voice.say('i was thinking');
+  await voice.say('full stop full stop full stop');
+  await becomes(() => text(page), 'Is it done?! I was thinking...');
+  await voice.say('you did what');
+  await voice.say('exclamation mark question mark');
+  await becomes(() => text(page), 'Is it done?! I was thinking... You did what!?');
 });
 
 test('only the mark the pause itself added makes way, and only where the cursor is', async t => {

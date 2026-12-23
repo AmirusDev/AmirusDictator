@@ -76,6 +76,29 @@ test('live typing never stops between the two words of a spoken command', () => 
   assert.equal(s.typed(), 'First line\nSecond.');
 });
 
+test('marks spoken one after the other come out as they do without live typing', () => {
+  const say = (phrases, overrides) => {
+    const s = setup(overrides);
+    for (const phrase of phrases) { speak(s.typer, phrase, 'en'); s.typer.final(phrase, 'en'); }
+    return s.typed();
+  };
+  for (const [phrases, want] of [
+    [['wait full stop full stop full stop go on now please'], 'Wait... Go on now please.'],
+    [['wait full stop full stop full stop'], 'Wait...'],
+    [['i was thinking', 'full stop full stop full stop maybe not'], 'I was thinking... Maybe not.'],
+    [['is it done', 'question mark exclamation mark'], 'Is it done?!'],
+    [['stop exclamation mark exclamation mark right there now please'], 'Stop! Right there now please.'],
+    [['i am done', 'full stop'], 'I am done.'],
+  ]) {
+    assert.equal(say(phrases), want, 'live: ' + phrases.join(' / '));
+    assert.equal(say(phrases, { liveType: false }), want, 'when finished: ' + phrases.join(' / '));
+  }
+  // With the clean-up switched off nothing is taken out of a phrase, typed live or not.
+  const loud = ['stop exclamation mark exclamation mark right there now please'];
+  assert.equal(say(loud, { autocorrect: false }), 'stop!! right there now please.');
+  assert.equal(say(loud, { autocorrect: false, liveType: false }), 'stop!! right there now please.');
+});
+
 test('the finished phrase may differ slightly from what was typed live', () => {
   const s = setup();
   for (let i = 0; i < 3; i++) s.typer.interim('send the report today please', 'en');

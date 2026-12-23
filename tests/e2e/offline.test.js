@@ -17,16 +17,24 @@ const STORED = SHELL.map(name => '/AmirusDictator/' + (name === './' ? '' : name
 
 /* Serves the app on a server the test controls: it can hold an answer back, or answer with an error.
    Every answer carries a serial number, which shows when a stored copy was fetched. */
-async function startSite({ root } = {}) {
-  const held = new Map();
+async function startSite({ root, caching } = {}) {
+  const held = new Map(), releases = [];
   let failing = () => 0, served = 0;
   const site = await startApp({
     root,
+    caching,
     async before(req, res, pathname) {
       res.setHeader('X-Served', String(++served));
-      if (held.has(pathname)) await held.get(pathname);
+      const hold = held.get(pathname + new URL(req.url, 'http://x').search);
+      if (hold) { hold.waiting++; await hold.over; }
       const status = failing(pathname);
       if (!status) return false;
+      if (status === 'half') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': 100000 });
+        res.write('window.halfAScript = true;\n');
+        setTimeout(() => res.destroy(), 50);
+        return true;
+      }
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(`<!doctype html><title>${status}</title><h1>Server error ${status}</h1>`);
       return true;
@@ -35,23 +43,27 @@ async function startSite({ root } = {}) {
   const close = site.close;
   return Object.assign(site, {
     served: () => served,
-    /* Requests for this address wait until the function this returns is called. */
-    hold(pathname) {
+    /* Requests for this address (such as '/' or '/?mini=1') wait until the function this returns is called.
+       Its waiting() says how many have come so far. */
+    hold(address) {
       let release;
-      held.set(pathname, new Promise(done => { release = done; }));
-      return () => { held.delete(pathname); release(); };
+      const hold = { waiting: 0, over: new Promise(done => { release = done; }) };
+      held.set(address, hold);
+      releases.push(release);
+      return Object.assign(() => { held.delete(address); release(); }, { waiting: () => hold.waiting });
     },
-    /* answer(pathname) gives the error status to send, or 0 to serve the file. */
+    /* answer(pathname) gives the error status to send, 'half' for a connection that breaks off in the middle of the
+       file, or 0 to serve the file. */
     fail(answer) { failing = answer || (() => 0); },
     async close() {
-      for (const pathname of [...held.keys()]) site.hold(pathname)();   // nothing may be left waiting
+      for (const release of releases) release();   // nothing may be left waiting
       await close();
     },
   });
 }
 
-/* A copy of the site that a test may change. worker: a change to make to sw.js first. */
-async function ownSite(t, { worker } = {}) {
+/* A copy of the site that a test may change. worker: a change to make to sw.js first. caching: see scripts/serve.js. */
+async function ownSite(t, { worker, caching } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'amirus-site-'));
   for (const file of [...SHELL.filter(name => name !== './'), 'sw.js', '404.html']) {
     fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
@@ -63,7 +75,7 @@ async function ownSite(t, { worker } = {}) {
     fs.writeFileSync(path.join(folder, file), after);
   };
   if (worker) edit('sw.js', worker);
-  const site = await startSite({ root: folder });
+  const site = await startSite({ root: folder, caching });
   t.after(async () => { await site.close(); fs.rmSync(folder, { recursive: true, force: true }); });
   return Object.assign(site, { edit });
 }
@@ -73,6 +85,9 @@ function publish(site) {
   site.edit('index.html', html => html.replace('<h2 id="settingsTitle">Settings</h2>', '<h2 id="settingsTitle">Settings, updated</h2><span id="added" hidden></span>'));
   site.edit('app.js', js => "window.release = 'B';\ndocument.getElementById('added').textContent = 'release B';\n" + js);
 }
+
+/* Which release the page on the screen is of, and which its script is of. */
+const running = page => page.evaluate(() => `page ${document.getElementById('added') ? 'B' : 'A'}, script ${window.release || 'A'}`);
 
 let app;
 test.before(async () => { app = await startSite(); });
@@ -205,6 +220,101 @@ async function slowVisit(t, { ids }) {
 test('a page that takes too long is opened from the stored copy, with the scripts that were stored with it', { skip }, t => slowVisit(t, { ids: true }));
 test('…and so it is in a browser that does not say which page asks for a file', { skip }, t => slowVisit(t, { ids: false }));
 
+test('a page that is waited for while the copy is renewed gets the scripts it belongs with', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, context } = await visit(t, site);
+  publish(site);
+
+  // The first visit after a release reaches the server. The renewal that follows is held up by its last file.
+  let mark = site.served(), icon = site.hold('/icons/icon-512.png');
+  await page.reload();
+  await becomes(() => running(page), 'page B, script B');
+  await holds(() => icon.waiting() > 0, 'the copy is being renewed');
+  // Meanwhile the Windows helper opens its mic window, and the server takes its time over that page.
+  let slow = site.hold('/?mini=1');
+  const mic = await context.newPage();
+  const problems = watch(mic);
+  const going = mic.goto(site.url + '?mini=1');
+  await holds(() => slow.waiting() > 0);
+  icon();
+  await renewed(page, mark);
+  await going;
+  await becomes(status(mic), 'Ready');
+  assert.equal(await running(mic), 'page B, script B', 'the copy as it is when the page is shown, not when it was asked for');
+  slow();
+
+  // A renewal that has not begun yet does not begin while a page is on its way.
+  mark = site.served();
+  await page.reload();
+  await becomes(status(page), 'Ready');
+  icon = site.hold('/icons/icon-512.png');
+  slow = site.hold('/?mini=1');
+  await mic.reload();
+  await becomes(status(mic), 'Ready');
+  assert.equal(icon.waiting(), 0, 'the page took longer than the pause before a renewal, and none began');
+  slow();
+  await holds(() => icon.waiting() > 0, 'it begins once the page has come');
+  icon();
+  await renewed(page, mark);
+  assert.deepEqual(problems, []);
+});
+
+test('a renewal that cannot get every file leaves the copy as it was', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, context, problems } = await visit(t, site);
+  publish(site);
+  // No page asks for this file, so the visit itself goes well.
+  let refused = 0;
+  site.fail(pathname => pathname === '/icons/apple-touch-icon.png' ? (refused++, 503) : 0);
+  await page.reload();
+  await becomes(() => running(page), 'page B, script B');
+  await holds(() => refused > 0, 'the renewal was tried');
+  await pause(500);
+  assert.deepEqual(problems, []);
+  await context.setOffline(true);
+  await page.reload();
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page A, script A');
+});
+
+test('a tab does not mix a page with a script it still has in memory, right after a release', { skip }, async t => {
+  // As on GitHub Pages: for ten minutes the browser may use a file again without asking the server.
+  const site = await ownSite(t, { caching: 'max-age=600' });
+  const { page, context, problems } = await visit(t, site);
+  let mark = site.served();
+  await page.goto(site.url);
+  await renewed(page, mark);
+
+  publish(site);
+  mark = site.served();
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page A, script A', 'the browser has not asked the server yet');
+  await renewed(page, mark);   // the renewal of the copy does ask, for every file
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  assert.equal(await running(page), 'page B, script B');
+
+  // The other way round: the new release is on the screen, the copy could not be renewed yet, and the connection drops.
+  await (await context.newCDPSession(page)).send('Network.clearBrowserCache');   // the last visit was long ago
+  site.edit('index.html', html => html.replace('<span id="added" hidden></span>', ''));
+  site.edit('app.js', js => js.replace(/^window\.release = 'B';\n.*\n/, "window.release = 'C';\n"));
+  site.hold('/icons/icon-512.png');
+  const tab = await context.newPage();
+  const complaints = watch(tab);
+  await tab.goto(site.url);
+  await becomes(() => tab.evaluate(() => window.release), 'C');
+  await context.setOffline(true);
+  await tab.reload();
+  await becomes(status(tab), 'Ready');
+  assert.equal(await running(tab), 'page B, script B', 'the stored page, with the script stored with it');
+  await context.setOffline(false);
+  await tab.goto(site.url);
+  await becomes(status(tab), 'Ready');
+  assert.equal(await tab.evaluate(() => window.release), 'C', 'and the newest page does not get the stored script');
+  assert.deepEqual([...problems, ...complaints], []);
+});
+
 test('when the server answers with an error, the stored copy is used', { skip }, async t => {
   const site = await ownSite(t);
   const { page, problems } = await visit(t, site);
@@ -218,6 +328,13 @@ test('when the server answers with an error, the stored copy is used', { skip },
   site.fail(pathname => pathname === '/app.js' ? 502 : 0);
   await page.reload();
   await becomes(status(page), 'Ready');
+  assert.deepEqual(problems, []);
+
+  // Or only a part of it does: the connection breaks off.
+  site.fail(pathname => pathname === '/app.js' ? 'half' : 0);
+  await page.reload();
+  await becomes(status(page), 'Ready');
+  assert.equal(await page.evaluate(() => window.halfAScript), undefined);
   assert.deepEqual(problems, []);
 });
 
