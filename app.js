@@ -441,8 +441,8 @@
         postState(on ? 'on' : 'off');
         holdScreen(on);
       },
-      interim(text, lang, id) {
-        if (text && canTypeOut()) typer.interim(text, lang, id);
+      interim(text, lang, id, waiting) {
+        if (text && !waiting && canTypeOut()) typer.interim(text, lang, id);
         showInterim(text);
       },
       final: insertFinal,

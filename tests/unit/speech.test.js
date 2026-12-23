@@ -565,6 +565,120 @@ test('a session that is cut off by the next one still hands over its words', () 
   assert.deepEqual(s.errors(), []);
 });
 
+test('phrases come in the order they were said, also when the next session is quicker than the one before it', () => {
+  const s = setup();
+  s.dictation.start();
+  s.Rec.last().say('i want to go');
+  const first = s.Rec.last();
+  s.dictation.stop();
+  s.dictation.start();
+  const second = s.Rec.last();
+  second.say('yes', true);
+  assert.deepEqual(s.finals(), [], 'the older phrase is not finished yet');
+  assert.deepEqual(s.only('interim').pop(), ['yes', 'bn'], 'what waits for it can be seen');
+  second.say('of course');
+  assert.deepEqual(s.only('interim').pop(), ['yes of course', 'bn']);
+  const shown = s.only('interim').length;
+  first.say('i want to go');
+  assert.equal(s.only('interim').length, shown, 'the older session shows nothing of its own');
+  first.say('i want to go home', true);
+  assert.deepEqual(s.finals(), ['i want to go home', 'yes'], 'in full, and in order');
+  assert.deepEqual(s.only('interim').slice(shown), [['of course', 'bn']]);
+  first.end();
+  second.say('of course i do', true);
+  assert.deepEqual(s.finals(), ['i want to go home', 'yes', 'of course i do']);
+  assert.deepEqual(s.only('interim').pop(), ['', 'bn']);
+});
+
+test('a phrase does not wait longer than the one before it is given', () => {
+  // The older session never finishes its words: they are taken as they are when its time is up.
+  const s = setup();
+  s.Rec.likeChrome = true;
+  s.dictation.start();
+  s.Rec.last().say('first');
+  const first = s.Rec.last();
+  s.dictation.stop();
+  s.clock.advance(500);
+  s.dictation.start();
+  s.Rec.last().say('second', true);
+  s.clock.advance(TIMING.stopGrace - 501);
+  assert.deepEqual(s.finals(), []);
+  s.clock.advance(1);
+  assert.deepEqual(s.finals(), ['first', 'second']);
+  // Should it report more after that, nothing waits for it again.
+  first.say('first of all');
+  s.Rec.last().say('third', true);
+  assert.deepEqual(s.finals(), ['first', 'second', 'third']);
+
+  // The same for a session that had nothing to finish when its time was up.
+  const quiet = s.Rec.last();
+  s.dictation.stop();
+  s.clock.advance(TIMING.stopGrace);
+  s.dictation.start();
+  quiet.say('a late word');
+  s.Rec.last().say('fourth', true);
+  assert.deepEqual(s.finals().slice(3), ['fourth']);
+  quiet.say('a late word', true);
+  assert.deepEqual(s.finals().slice(3), ['fourth', 'a late word'], 'late, but not lost');
+});
+
+test('the last words of an older session are no sign that the new one is well', () => {
+  const s = setup();
+  s.dictation.start();
+  const first = s.Rec.last();
+  first.say('one');
+  s.dictation.stop();
+  s.dictation.start();
+  const second = s.Rec.last();
+  second.onspeechstart();
+  s.clock.advance(1000);
+  first.finishWith('one more');
+  s.clock.advance(TIMING.deaf - 1000);
+  assert.equal(second.stopped, 0);
+  s.clock.advance(TIMING.tick);
+  assert.equal(second.stopped, 1, 'it hears speech but recognizes nothing');
+});
+
+test('a language that is chosen while the browser refuses to start does not count as a restart later on', () => {
+  const s = setup({ config: { keepListening: false } });
+  s.Rec.throwOnStart = true;
+  s.dictation.start();
+  s.config.locale = 'en-US';
+  s.dictation.relaunch();
+  s.Rec.throwOnStart = false;
+  s.clock.advance(250);
+  assert.equal(s.Rec.last().lang, 'en-US');
+  s.Rec.last().say('done', true);
+  s.Rec.last().end();
+  assert.equal(s.dictation.listening, false, 'one phrase, and that was it');
+});
+
+test('a session that has closed is not done until its words have been passed on', () => {
+  const s = setup({ singleShot: true });
+  s.dictation.start();
+  s.Rec.last().say('first');
+  const first = s.Rec.last();
+  s.dictation.stop();
+  s.dictation.start();
+  const second = s.Rec.last();
+  second.say('second', true);
+  second.end();
+  second.say('nothing counts after that', true);
+  s.clock.advance(TIMING.restart);
+  s.Rec.last().say('third');
+  s.dictation.stop();
+  s.Rec.last().end();
+  assert.deepEqual([s.finals(), s.only('reset')], [[], []]);
+  assert.equal(s.dictation.busy, true, 'three phrases are still to come');
+  first.say('first of all', true);
+  // The first session has nothing more to say, so the others do not wait until it closes.
+  assert.deepEqual(s.log.filter(e => e[0] === 'final' || e[0] === 'reset').map(e => e[1]), ['first of all', 'second', 2, 'third', 3]);
+  assert.equal(s.dictation.busy, true);
+  first.end();
+  assert.deepEqual(s.only('reset').pop(), [1]);
+  assert.equal(s.dictation.busy, false);
+});
+
 test('busy says whether words can still arrive', () => {
   const s = setup();
   assert.equal(s.dictation.busy, false);
@@ -609,7 +723,7 @@ test('busy says whether words can still arrive', () => {
   assert.equal(u.dictation.busy, false);
 });
 
-test('each phrase says which session it comes from, and each new run whether an earlier one still has to answer', () => {
+test('each phrase says which session it comes from, and whether an earlier one still has to answer', () => {
   const heard = [];
   const s = setup();
   const hooks = {};
@@ -622,18 +736,20 @@ test('each phrase says which session it comes from, and each new run whether an 
   dictation.start();
   const second = s.Rec.last();
   second.say('two');
-  first.finishWith();
-  second.say('two', true);
+  first.say('one', true);
+  second.say('two three');   // the first session has not closed yet, but nothing is known to come from it
+  first.end();
+  second.say('two three', true);
   dictation.stop();
   second.end();
   dictation.start();
   const ids = [...new Set(heard.filter(h => h[0] === 'final').map(h => h[3]))];
   assert.equal(ids.length, 2);
   assert.deepEqual(heard, [
-    ['begin', false], ['interim', 'one', 'bn', ids[0]],
-    ['begin', true], ['interim', ''], ['interim', 'two', 'bn', ids[1]],
-    ['final', 'one', 'bn', ids[0]], ['reset', ids[0]],
-    ['final', 'two', 'bn', ids[1]], ['interim', '', 'bn', ids[1]],
+    ['begin', false], ['interim', 'one', 'bn', ids[0], false],
+    ['begin', true], ['interim', ''], ['interim', 'two', 'bn', ids[1], true],
+    ['final', 'one', 'bn', ids[0]], ['interim', 'two three', 'bn', ids[1], false], ['reset', ids[0]],
+    ['final', 'two three', 'bn', ids[1]], ['interim', '', 'bn', ids[1], false],
     ['reset', ids[1]], ['interim', ''],
     ['begin', false],
   ]);

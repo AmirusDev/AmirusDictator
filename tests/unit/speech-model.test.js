@@ -2,26 +2,17 @@
 // The speech engine and the live typer against a browser that misbehaves at random, in the ways real ones do: its
 // sessions answer late or never, end by themselves, are cut off by the next one, ignore stop() or abort(), lose their
 // connection or refuse to start, while the user stops, starts and switches language in the middle of a sentence.
-// Whatever happens, each word the page was told about has to come out once, and dictation that is being heard does not
-// give up. Each run follows from its number alone.
+// Whatever happens, each word the page was told about has to come out once and in the order it was said, and dictation
+// that is being heard does not give up. Each run follows from its number alone.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDictation, TIMING } = require('../../core/speech.js');
 const { createLiveTyper } = require('../../core/live.js');
 const { DEFAULTS } = require('../../core/text.js');
 const { fakeClock } = require('./helpers/clock.js');
+const { random } = require('./helpers/random.js');
 
 const RUNS = 3000;
-
-/* A small random number generator that gives the same numbers for the same seed (mulberry32). */
-function random(seed) {
-  return () => {
-    seed = seed + 0x6D2B79F5 | 0;
-    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
 
 function run(seed) {
   const next = random(seed), clock = fakeClock();
@@ -71,6 +62,7 @@ function run(seed) {
     report(isFinal) {
       const { phrase } = this, at = phrase.at === undefined ? (phrase.at = this.results.length) : phrase.at;
       if (!this.givenUp) phrase.told = phrase.words.length;
+      if (clock.now() - this.stoppedAt >= TIMING.stopGrace) phrase.late = true;   // it was to be done by then
       this.results[at] = Object.assign([{ transcript: phrase.words.join(' ') }], { isFinal });
       note(`${this.name} ${isFinal ? 'final' : 'hears'}: ${phrase.words.join(' ')}`);
       if (isFinal) this.phrase = null;
@@ -115,7 +107,7 @@ function run(seed) {
     hooks: {
       begin(unfinished) { if (!unfinished) { typer.begin(); typed += '\n'; } },
       state(now) { if (now === on) fail('the state was reported twice'); on = now; if (!on) preview = ''; note(on ? 'is on' : 'is off'); },
-      interim(text, lang, id) { preview = text; if (text) typer.interim(text, lang, id); },
+      interim(text, lang, id, waiting) { preview = text; if (text && !waiting) typer.interim(text, lang, id); },
       final(text, lang, id) { finals.push(text); typer.final(text, lang, id); },
       reset(id) { typer.reset(id); },
       error(code) {
@@ -155,12 +147,16 @@ function run(seed) {
     if (!(got[0] + ' ').startsWith(told + ' ')) fail(`"${told}" came out as "${got[0]}"`);
     if (words.filter(word => word.startsWith(`w${phrase.number}x`)).join(' ') !== got[0]) fail(`"${got[0]}" was typed differently`);
   }
+  const order = list => list.map(word => +word.match(/^w(\d+)x/)[1]).filter(number => !phrases[number - 1].late);
+  for (const [name, numbers] of [['the phrases', order(finals)], ['what was typed', order(words)]]) {
+    if (numbers.some((n, i) => n < numbers[i - 1])) fail(name + ' came out of order: ' + numbers.join(' '));
+  }
   if (preview) fail('left in the preview: ' + preview);
   if (dictation.busy && !sessions.some(s => s.state !== 'over')) fail('still busy');
   return phrases.length;
 }
 
-test(`${RUNS} dictations in browsers that misbehave: nothing is lost, and nothing comes twice`, () => {
+test(`${RUNS} dictations in browsers that misbehave: nothing is lost, nothing comes twice, and all in order`, () => {
   let phrases = 0;
   for (let seed = 1; seed <= RUNS; seed++) phrases += run(seed);
   assert.ok(phrases > RUNS * 3, `the runs had something to say (${phrases} phrases)`);

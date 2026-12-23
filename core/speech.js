@@ -9,7 +9,8 @@
    - The speech service drops its connection now and then: a few retries happen before giving up.
    - A session can end with words that never became final: they are kept rather than lost.
    - A session that was stopped takes a moment to hand over its last words. When dictation is started again in the
-     meantime there are two sessions, and Safari cuts the older one off: each keeps the words it is still holding.
+     meantime there are two sessions, and Safari cuts the older one off: each keeps the words it is still holding,
+     and what the new one hears waits until the older one is done, so that everything comes in the order it was said.
    - Where Apple does not allow speech recognition (a web app on the Home Screen, another app's built-in
      browser), a session can start and then do nothing at all: no sound, no error, no end. */
 (function (root, factory) {
@@ -54,7 +55,9 @@
      o.hooks         begin(unfinished)      a new dictation run is about to start; unfinished: a session of an
                                             earlier one has not closed yet, and may still hand over a phrase
                      state(listening)       listening turned on or off
-                     interim(text, lang, id)   the words heard so far that may still change ('' clears them)
+                     interim(text, lang, id, waiting)   the words heard so far that are not passed on as final yet
+                                            ('' clears them); waiting: words that were said before them, to an older
+                                            session, are still to come
                      final(text, lang, id)  a finished phrase, with the language it was spoken in; id says which
                                             session heard it
                      hearing(active)        optional; speech was detected or stopped
@@ -64,12 +67,14 @@
   function createDictation(o) {
     var hooks = o.hooks || {};
     var clock = o.clock || realClock;
-    var call = function (name, a, b, c) { if (typeof hooks[name] === 'function') hooks[name](a, b, c); };
+    var call = function (name, a, b, c, d) { if (typeof hooks[name] === 'function') hooks[name](a, b, c, d); };
 
     /* A session: {id, rec, lang, alive: it has shown a sign of life, heard: it has recognized something,
-                   pending: the words it holds that are not final yet, since: when they last changed} */
+                   pending: the words it holds that are not final yet, since: when they last changed,
+                   out: its finished phrases that have not been passed on yet, closed: nothing more is taken from it,
+                   late: it had its time to finish, nothing waits for it any more} */
     var session = null;        // the current one
-    var open = [];             // those that can still hand over words: the current one, and stopped ones that have not closed yet
+    var open = [];             // those with words still to come, oldest first: the current one, and stopped ones that are not done yet
     var made = 0;
     var want = false;          // the user wants dictation on
     var shown = false;         // the listening state last reported through hooks.state
@@ -104,6 +109,27 @@
       return false;
     }
 
+    /* Passes on what was heard, in the order in which it was said: as long as an older session has not finished its last
+       words, the phrases of the next one wait. me: the session that has something new. */
+    function deliver(me) {
+      var held = session ? session.out.length : 0;
+      for (var i = 0; i < open.length; i++) {
+        var s = open[i];
+        if (s.out.length) call('final', s.out.shift(), s.lang, s.id);
+        else if (s.closed) { open.splice(i, 1); call('reset', s.id); }
+        else if (unfinished(s)) break;
+        else continue;
+        i = -1;   // from the start again: the app may have done anything in the meantime
+      }
+      if (session && session !== me && session.out.length < held) show();
+    }
+    function unfinished(s) { return s.pending && !s.late; }
+    /* The words of the current session that have not been passed on yet. */
+    function show() {
+      var waiting = open.some(function (s) { return s !== session && unfinished(s); });
+      call('interim', session.out.concat(session.pending || []).join(' '), session.lang, session.id, waiting);
+    }
+
     /* The current session no longer is: it has closed, or another one takes its place. */
     function leave() {
       session = null; speechSince = 0; kickedAt = 0;
@@ -113,11 +139,10 @@
     /* Nothing more is taken from this session: it has ended, or it does not answer. The words it still holds are
        kept. They were heard but never made final, e.g. because the connection dropped. */
     function close(me) {
-      var at = open.indexOf(me), rest = me.pending;
-      if (at < 0) return;
-      open.splice(at, 1);
-      if (rest) call('final', rest, me.lang, me.id);
-      call('reset', me.id);
+      if (me.closed) return;
+      me.closed = true;
+      if (me.pending) me.out.push(me.pending);
+      deliver(me);
       if (session === me) leave();
     }
 
@@ -126,7 +151,7 @@
       if (!Ctor) { fail('unsupported'); return; }
       var cfg = o.config();
       var rec = new Ctor();
-      var me = {id: ++made, rec: rec, lang: cfg.lang, alive: false, heard: false, pending: '', since: 0};
+      var me = {id: ++made, rec: rec, lang: cfg.lang, alive: false, heard: false, pending: '', since: 0, out: [], closed: false, late: false};
       session = me;
       rec.lang = cfg.locale;
       rec.continuous = !!cfg.keepListening && !o.singleShot;
@@ -137,20 +162,22 @@
       rec.onaudiostart = function () { me.alive = true; if (session === me) worked = true; };
       rec.onresult = function (e) {
         me.alive = true;
-        if (open.indexOf(me) < 0) return;
+        if (me.closed) return;
         // (A session the user has just stopped still delivers its last words, even if a new one has started.)
         var live = '';   // everything not final yet, including parts the browser reported in earlier events
         for (var i = 0; i < e.results.length; i++) {
           var said = e.results[i][0].transcript;
           if (/\S/.test(said)) me.heard = true;
           if (!e.results[i].isFinal) live += said;
-          else if (i >= e.resultIndex) call('final', said, me.lang, me.id);
+          else if (i >= e.resultIndex) me.out.push(said);
         }
         if (live !== me.pending) { me.pending = live; me.since = clock.now(); }
-        if (session !== me) return;
-        speechSince = 0; netErrors = 0; worked = true;
-        if (me.heard) quickEnds = 0;
-        call('interim', live, me.lang, me.id);
+        if (session === me) {
+          speechSince = 0; netErrors = 0; worked = true;
+          if (me.heard) quickEnds = 0;
+        }
+        deliver(me);
+        if (session === me) show();
       };
       rec.onspeechstart = function () { me.alive = true; if (session === me) { speechSince = clock.now(); call('hearing', true); } };
       rec.onspeechend = function () { if (session === me) { speechSince = 0; call('hearing', false); } };
@@ -194,7 +221,7 @@
         setShown(true);
       } catch (err) {
         // The browser refused to start right now (it does while an older session is still closing): try again.
-        open = open.filter(function (other) { return other !== me; });
+        open.pop();
         session = null;
         if (countQuickEnd(me)) restartSoon(250);
       }
@@ -243,11 +270,12 @@
         clearTimers();
         try { if (closing) closing.rec.stop(); } catch (e) { /* not running */ }
         setShown(false);
-        if (open.indexOf(closing) >= 0) clock.setTimeout(function () {
-          if (open.indexOf(closing) < 0) return;
+        if (closing && !closing.closed) clock.setTimeout(function () {
+          if (closing.closed) return;
           // The session has not closed. Chrome ignores abort() once stop() was called, so the words it still
           // holds may never arrive: keep them now, as the watchdog does, and take nothing more from it.
           if (closing.pending) close(closing);
+          closing.late = true;
           // A recognizer that ignores stop() would keep the microphone open: release it.
           try { closing.rec.abort(); } catch (e) { /* already gone */ }
         }, TIMING.stopGrace);
