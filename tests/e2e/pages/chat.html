@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<title>A chat page: its text box sits at the bottom of the window</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 16px/1.5 system-ui, sans-serif; }
+  #log { flex: 1; padding: 16px; overflow: auto; }
+  #message { margin: 12px; padding: 12px; border: 1px solid #999; border-radius: 20px; min-height: 24px; }
+</style>
+</head>
+<body>
+<div id="log">Messages…</div>
+<div id="message" contenteditable="true" role="textbox" aria-label="Message"></div>
+</body>
+</html>

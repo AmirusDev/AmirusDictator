@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<title>Small stand-ins for the editors of large sites</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; max-width: 640px; }
+  [contenteditable] { display: block; margin: 4px 0 16px; padding: 8px; min-height: 48px; border: 1px solid #999; border-radius: 6px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Editors</h1>
+<p>Nothing special: only writes down what it is told</p>
+<div id="recorder" contenteditable="true"></div>
+<p>Keeps the text itself and takes typing over before it happens (Lexical, Slate, CKEditor)</p>
+<div id="model" contenteditable="true"></div>
+<p>Follows the keyboard for line breaks and reads the rest from the page (ProseMirror)</p>
+<div id="keys" class="ProseMirror" contenteditable="true"></div>
+<p>The same with no line breaks at all: a title</p>
+<div id="title" class="ProseMirror" contenteditable="true"></div>
+<p>Hears about text the way React does and breaks when the page changes under it (Draft.js)</p>
+<div id="react" class="public-DraftEditor-content" contenteditable="true"></div>
+<p>A plain chat box: Enter sends</p>
+<div id="chat" contenteditable="true"></div>
+<p>Keeps every line in a block of its own and reads the text from the page (CodeMirror)</p>
+<div id="lines" class="cm-content" contenteditable="true"><div class="cm-line"><br></div></div>
+<script src="editors.js"></script>
+</body>
+</html>

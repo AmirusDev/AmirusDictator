@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>A document that is not a web page</title>
+  <entry><title>Nothing can be typed here</title></entry>
+</feed>
