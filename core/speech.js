@@ -26,7 +26,7 @@
     pending: 1500,      // unchanged pending words are made final after this long
     deaf: 6000,         // speech heard but nothing recognized for this long: start over
     kickGrace: 2000,    // how long stop() gets to deliver its final words before the session is dropped
-    stopGrace: 3000,    // after the user stops: how long the session gets to close before the mic is released by force
+    stopGrace: 3000,    // after the user stops, or after an error: how long the session gets to close
     quickEnd: 700,      // a session shorter than this that heard nothing counts as a failed start
     quickEndLimit: 5,   // this many failed starts in a row: give up
     networkRetries: 3,
@@ -145,6 +145,35 @@
       deliver(me);
       if (session === me) leave();
     }
+    /* The session has ended, and the next one takes over if there is to be one. */
+    function ended(me) {
+      var current = session === me;
+      close(me);
+      if (!current) return;
+      if (want && (o.config().keepListening || forceRestart)) {
+        // A session that relaunch() or the watchdog ended says nothing about how well sessions start.
+        var asked = forceRestart;
+        forceRestart = false;
+        if (asked || countQuickEnd(me)) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
+      } else {
+        want = false;
+        clearTimers();
+        setShown(false);
+      }
+    }
+    /* A session that is to end gets its time to hand over its last words and to say that it has ended.
+       dead: it can do neither, as a rule: it has reported an error, or its window has closed. */
+    function release(me, dead) {
+      clock.setTimeout(function () {
+        if (me.closed) return;
+        // Chrome ignores abort() once stop() was called, so the words it still holds may never arrive: keep them
+        // now, as the watchdog does, and take nothing more from it.
+        if (me.pending || dead) ended(me);
+        me.late = true;
+        // A recognizer that ignores stop() would keep the microphone open: release it.
+        try { me.rec.abort(); } catch (e) { /* already gone */ }
+      }, TIMING.stopGrace);
+    }
 
     function spawn() {
       var Ctor = o.recognizer();
@@ -183,6 +212,7 @@
       rec.onspeechend = function () { if (session === me) { speechSince = 0; call('hearing', false); } };
       rec.onerror = function (e) {
         me.alive = true;
+        release(me, true);
         if (session !== me) return;
         var code = e && e.error;
         // Once a run has been heard, a refusal means the browser wants a new tap (iOS), not that the mic is blocked.
@@ -198,21 +228,7 @@
         }
         else if (code === 'language-not-supported') fail('language');
       };
-      rec.onend = function () {
-        var current = session === me;
-        close(me);
-        if (!current) return;
-        if (want && (o.config().keepListening || forceRestart)) {
-          // A session that relaunch() or the watchdog ended says nothing about how well sessions start.
-          var asked = forceRestart;
-          forceRestart = false;
-          if (asked || countQuickEnd(me)) restartSoon(netErrors ? TIMING.restartAfterNetworkError : TIMING.restart);
-        } else {
-          want = false;
-          clearTimers();
-          setShown(false);
-        }
-      };
+      rec.onend = function () { ended(me); };
 
       startedAt = clock.now();
       open.push(me);
@@ -263,22 +279,13 @@
         spawn();
         return want;
       },
-      /* Stops listening; the phrase in progress is still delivered. */
-      stop: function () {
-        var closing = session;
+      /* Stops listening; the phrase in progress is still delivered. gone: the window that listened has closed. */
+      stop: function (gone) {
         want = false;
         clearTimers();
-        try { if (closing) closing.rec.stop(); } catch (e) { /* not running */ }
+        try { if (session) session.rec.stop(); } catch (e) { /* not running */ }
         setShown(false);
-        if (closing && !closing.closed) clock.setTimeout(function () {
-          if (closing.closed) return;
-          // The session has not closed. Chrome ignores abort() once stop() was called, so the words it still
-          // holds may never arrive: keep them now, as the watchdog does, and take nothing more from it.
-          if (closing.pending) close(closing);
-          closing.late = true;
-          // A recognizer that ignores stop() would keep the microphone open: release it.
-          try { closing.rec.abort(); } catch (e) { /* already gone */ }
-        }, TIMING.stopGrace);
+        open.forEach(function (s) { if (gone || s === session) release(s, gone); });
       },
       /* Ends the current session and starts a new one with the current config (language or accent changed). */
       relaunch: function () {

@@ -7,6 +7,7 @@ const { devices } = require('playwright');
 const { startApp, openApp, speech, watch, ENGINE } = require('./helpers/app.js');
 const { startFakeHelper } = require('./helpers/fake-helper.js');
 const { becomes, matches, holds, pause } = require('./helpers/wait.js');
+const { TIMING } = require('../../core/speech.js');
 
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 /* Tests about the other systems name theirs too: the computer that runs the tests may itself be a Windows one. */
@@ -461,6 +462,25 @@ test('Windows helper', async t => {
     await becomes(() => status(page), 'Listening · English · typing into other apps');
     await floating.close();
     await becomes(() => status(page), 'Ready');
+  });
+
+  await t.test('a dictation after the always-on-top mic window was closed begins a new text', { skip: ENGINE !== 'chromium' && 'only Chromium has always-on-top windows' }, async t => {
+    helper.forget();
+    const { page, context } = await open(t, {
+      context: windows, storage: { 'ad.settings': { typeOut: true, lang: 'en' } },
+      init: () => { window.Document.prototype.hasFocus = () => false; },   // another app has the cursor
+    });
+    await holds(() => helper.listeners === 1);
+    for (const [said, typed] of [['hello there', 'Hello there.'], ['how are you', 'How are you?']]) {
+      helper.forget();
+      const [floating] = await Promise.all([context.waitForEvent('page'), page.click('#mic')]);
+      await speech(floating).set({ slow: 500 });
+      await speech(floating).say(said);
+      await becomes(() => helper.sent('/type').join(''), typed);
+      await floating.close();   // before its recognizer has said that it has ended, which it never will
+      await becomes(() => status(page), 'Ready');
+      await pause(TIMING.stopGrace + 200);
+    }
   });
 
   await t.test('other systems never call the helper', async t => {

@@ -445,6 +445,17 @@ test('a session that heard something was no failed start, however short', () => 
   assert.deepEqual(s.errors(), []);
   empty();
   assert.deepEqual(s.errors(), ['unstable']);
+  // Something heard also breaks a row of failed starts when the language is switched right after it.
+  const t = setup();
+  t.Rec.finalizeOnStop = true;
+  t.dictation.start();
+  const short = () => { t.Rec.last().end(); t.clock.advance(TIMING.restart); };
+  for (let i = 0; i < TIMING.quickEndLimit; i++) short();
+  t.Rec.last().say('heard', true);
+  t.dictation.relaunch();
+  t.clock.advance(TIMING.restart);
+  for (let i = 0; i < TIMING.quickEndLimit; i++) short();
+  assert.deepEqual(t.errors(), []);
 });
 
 test('a session that lasted a while resets the quick-end count', () => {
@@ -538,6 +549,88 @@ test('the words of a stopped session that never closes are kept, and not mixed i
   assert.deepEqual(s.finals(), ['before the stop'], 'once');
   second.say('new run', true);
   assert.deepEqual(s.finals(), ['before the stop', 'new run']);
+});
+
+test('a session that fails for good and never says that it has ended does not hold up what is said next', () => {
+  const s = setup();
+  s.dictation.start();
+  const first = s.Rec.last();
+  first.say('before the call');
+  first.error('audio-capture');   // the phone took the microphone
+  assert.deepEqual(s.errors(), ['no-mic']);
+  s.dictation.start();
+  s.Rec.last().say('after it', true);
+  assert.deepEqual(s.finals(), [], 'the first one gets its time to finish');
+  s.clock.advance(TIMING.stopGrace);
+  assert.deepEqual(s.finals(), ['before the call', 'after it']);
+});
+
+test('any error is the end of a session, whether it says so or not', () => {
+  const s = setup();
+  s.Rec.likeChrome = true;
+  s.dictation.start();
+  const first = s.Rec.last();
+  s.clock.advance(8000);
+  first.error('no-speech');
+  s.clock.advance(TIMING.stopGrace - 10);
+  assert.equal(s.Rec.made.length, 1);
+  s.clock.advance(10 + TIMING.restart);
+  assert.equal(s.Rec.made.length, 2, 'dictation goes on with a new one');
+  first.onend();
+  s.clock.advance(1000);
+  assert.equal(s.Rec.made.length, 2, 'one new one, also when the first says it after all');
+  assert.deepEqual(s.only('state'), [[true]]);
+  // One that was stopped, and fails while the next one is listening already.
+  s.dictation.stop();
+  s.dictation.start();
+  s.Rec.made[1].error('audio-capture');
+  assert.equal(s.dictation.listening, true, 'which is not the business of the next one');
+  s.Rec.last().stop();
+  s.dictation.stop();
+  s.Rec.last().end();
+  assert.equal(s.dictation.busy, true);
+  s.clock.advance(TIMING.stopGrace);
+  assert.equal(s.dictation.busy, false);
+});
+
+test('nothing more is expected from a recognizer whose window has closed', () => {
+  const s = setup();
+  s.Rec.likeChrome = true;
+  s.dictation.start();
+  s.Rec.last().say('said just before');
+  s.dictation.stop(true);
+  assert.equal(s.dictation.listening, false);
+  s.clock.advance(TIMING.stopGrace - 10);
+  assert.deepEqual([s.finals(), s.dictation.busy], [[], true], 'its words go where the cursor is once the window has gone');
+  s.clock.advance(20);
+  assert.deepEqual([s.finals(), s.dictation.busy], [['said just before'], false]);
+  // Also when it held no words, and when it was the second one that is still open.
+  s.dictation.start();
+  s.dictation.stop();
+  s.dictation.start();
+  s.dictation.stop(true);
+  s.clock.advance(TIMING.stopGrace);
+  assert.equal(s.dictation.busy, false);
+  s.log.length = 0;
+  s.dictation.start();
+  assert.deepEqual(s.only('begin'), [[false]], 'the next run does not go on from an earlier one');
+});
+
+test('stopping does not bring up what an overdue session still holds', () => {
+  const s = setup();
+  s.Rec.likeChrome = true;
+  s.dictation.start();
+  const first = s.Rec.last();
+  s.dictation.stop();
+  s.clock.advance(TIMING.stopGrace);
+  s.dictation.start();
+  const second = s.Rec.last();
+  first.say('heard by the first one');   // which does not listen to stop() or abort()
+  second.say('one', true);
+  second.say('two');
+  s.dictation.stop();
+  s.clock.advance(TIMING.stopGrace);
+  assert.deepEqual(s.finals(), ['one', 'two']);
 });
 
 test('a session that is cut off by the next one still hands over its words', () => {

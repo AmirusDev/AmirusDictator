@@ -550,7 +550,7 @@
       win.addEventListener('pagehide', () => {
         pip = null;
         fdoc = null;
-        if (dictation.listening) dictation.stop();
+        dictation.stop(true);
       });
       wireFloat(d);
     }, () => { pip = null; });

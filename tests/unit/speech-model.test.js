@@ -1,7 +1,8 @@
 'use strict';
 // The speech engine and the live typer against a browser that misbehaves at random, in the ways real ones do: its
 // sessions answer late or never, end by themselves, are cut off by the next one, ignore stop() or abort(), lose their
-// connection or refuse to start, while the user stops, starts and switches language in the middle of a sentence.
+// connection or the microphone or refuse to start, while the user stops, starts, switches language and closes the
+// window that listens in the middle of a sentence.
 // Whatever happens, each word the page was told about has to come out once and in the order it was said, and dictation
 // that is being heard does not give up. Each run follows from its number alone.
 const test = require('node:test');
@@ -31,6 +32,8 @@ function run(seed) {
     losesWords: chance(0.3) ? 0.5 : 0,            // ends without making the last words final
     getsStuck: chance(0.3) ? 0.3 : 0,             // never makes a phrase final by itself
     dropsConnection: chance(0.3) ? 0.05 : 0,
+    losesMicrophone: chance(0.3) ? 0.05 : 0,
+    forgetsToEnd: chance(0.3) ? 0.5 : 0,          // reports an error and does not say that it has ended
   };
   const brisk = chance(0.25);                     // the user says short phrases, one right after another
   const sessions = [], phrases = [];
@@ -79,7 +82,7 @@ function run(seed) {
       note(`${this.name} ends ${error || ''}`);
       if (error) this.fire('error', { error });
       this.state = 'over';
-      this.fire('end');
+      if (error && chance(browser.forgetsToEnd)) note(this.name + ' does not say so'); else this.fire('end');
     }
     stop() {
       if (this.stoppedAt === undefined) this.stoppedAt = clock.now();
@@ -129,6 +132,15 @@ function run(seed) {
     else if (what < 0.83) dictation.relaunch();   // the language was switched
     else if (what < 0.83 + browser.dropsConnection) { if (session) session.end('network'); }
     else if (what < 0.87) { if (session) { if (!chance(browser.losesWords)) session.finalize(); session.end(); } }
+    else if (what < 0.87 + browser.losesMicrophone) {
+      if (session) session.end(['audio-capture', 'not-allowed', 'service-not-allowed'][between(0, 2)]);
+      if (chance(0.7)) { clock.advance(between(0, 1500)); dictation.start(); }
+    }
+    else if (what > 0.99) {                       // the window is closed: nothing more is heard from its sessions
+      note('the window closes');
+      for (const one of sessions) one.state = 'over';
+      dictation.stop(true);
+    }
     clock.advance(chance(brisk ? 0.02 : 0.12) ? between(1000, 9000) : between(0, brisk ? 100 : 450));
     const done = finals.join(' ').split(' ');
     if (preview && preview.split(' ').some(word => done.includes(word))) fail('the preview shows words that are finished: ' + preview);
