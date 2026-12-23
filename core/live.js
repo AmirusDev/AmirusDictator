@@ -102,7 +102,8 @@
         // ("and" can be the one in "two hundred and fifty", and a digit can be in the number as well.)
         if (word !== 'and' && !SHORT.test(word) && --against < 0) number = null;
       } else if (!s.same) {
-        against++;
+        // (Behind a new word, the known ones can be the end of the number itself: "2500 fish five hundred".)
+        if (number && s.a2 === s.a) against = Infinity; else against++;
         if (last) { /* the typed words are all behind us */ }
         else if (s.a2 === s.a) {
           added = true;

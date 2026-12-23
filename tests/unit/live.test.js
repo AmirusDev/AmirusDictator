@@ -236,6 +236,15 @@ test('a word or a number that comes twice in one phrase is not taken for the oth
     // All the words of the first number come again in the second one.
     [[['চাল এক লাখ বিশ হাজার'], ['চাল এক লাখ বিশ হাজার', 5], ['চাল ১২০০০০ টাকা ডাল এক লাখ বিশ হাজার টাকা আর মাছ দুই টাকা', 2]],
       'চাল ১২০০০০ টাকা ডাল ১২০০০০ টাকা আর মাছ ২ টাকা', 'চাল এক লাখ ১২০০০০ টাকা ডাল ১২০০০০ টাকা আর মাছ ২ টাকা।'],
+    // The second number is the end of the first one, and the word between them is new.
+    [[['চাল এক লাখ বিশ হাজার'], ['চাল ১২০০০০ ডাল বিশ হাজার', 3]], 'চাল ১২০০০০ ডাল ২০০০০', 'চাল এক লাখ ১২০০০০ ডাল ২০০০০।'],
+    [[['rice two', 2], ['rice two thousand five', 4], ['rice two thousand five hundred fish', 6], ['rice 2500 fish five hundred', 5]],
+      'rice 2500 fish 500', 'Rice two thousand five hundred fish 500.'],
+    [[['car one hundred twenty five thousand'], ['car 125000 bike twenty five thousand', 3]], 'car 125000 bike twenty five thousand', 'Car one hundred twenty 125000 bike twenty five thousand.'],
+    // Two numbers in a row that are the same.
+    [[['i need one thousand one'], ['i need 1000 one thousand taka notes', 4]], 'i need 1000 one thousand taka notes', 'I need one 1000 one thousand taka notes.'],
+    // Another word right after the number. Those that follow show that nothing is missing.
+    [[['he paid 205 in the shop'], ['he paid two hundred five at the shop today or tomorrow', 8]], 'he paid two hundred five at the shop today or tomorrow', 'He paid 205 in the shop today or tomorrow.'],
     // Digits first, words in the end, and the same word after both.
     [[['it was 5 taka now 10']], 'it was five taka now ten taka', 'It was 5 taka now ten taka.'],
     [[['আগে ছিল ৫ টাকা এখন ১০']], 'আগে ছিল পাঁচ টাকা এখন দশ টাকা', 'আগে ছিল ৫ টাকা এখন দশ টাকা।'],
