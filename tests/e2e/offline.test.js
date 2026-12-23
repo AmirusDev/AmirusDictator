@@ -207,10 +207,14 @@ async function slowVisit(t, { ids }) {
   assert.deepEqual(problems, []);
   if (!ids) { release(); return; }
 
-  // Each open page goes on getting its files from where it came from.
+  // Each open page keeps the scripts it came with, whatever was opened after it.
+  const third = await context.newPage();
+  await third.goto(site.url + '?mini=1');   // the server does not take its time over this address
+  await becomes(status(third), 'Ready');
   const newScript = tab => tab.evaluate(() => fetch('app.js').then(r => r.text()).then(js => js.startsWith("window.release = 'B'")));
+  assert.equal(await newScript(page), false, 'the page that the server sent before the release');
   assert.equal(await newScript(second), false, 'the page from the copy');
-  assert.equal(await newScript(page), true, 'the page from the server');
+  assert.equal(await newScript(third), true, 'the page that the server has sent now');
 
   // The server's answer does arrive in the end: the whole copy is renewed for the next visit.
   mark = site.served();
@@ -259,8 +263,15 @@ test('a page that is waited for while the copy is renewed gets the scripts it be
   await mic.reload();
   await becomes(status(mic), 'Ready');
   assert.equal(icon.waiting(), 0, 'the page took longer than the pause before a renewal, and none began');
+  // Nor while a page that has come still asks for its fonts.
+  const font = site.hold('/fonts/anek-bangla-latin.woff2');
   slow();
-  await holds(() => icon.waiting() > 0, 'it begins once the page has come');
+  await page.reload({ waitUntil: 'commit' });
+  await holds(() => font.waiting() > 0);
+  await pause(2500);
+  assert.equal(icon.waiting(), 0, 'the fonts come first');
+  font();
+  await holds(() => icon.waiting() > 0, 'it begins once everything has come');
   icon();
   await renewed(page, mark);
   assert.deepEqual(problems, []);
@@ -373,6 +384,51 @@ test('when the server answers with an error, the stored copy is used', { skip },
   await page.reload();
   await becomes(status(page), 'Ready');
   assert.deepEqual(problems, []);
+
+  // Fonts and pictures are each on their own: the copy's go with any page.
+  let refused = 0;
+  site.fail(pathname => /\.(?:woff2|svg|png)$/.test(pathname) ? (refused++, 503) : 0);
+  await page.reload();
+  await becomes(status(page), 'Ready');
+  assert.ok(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('16px "Anek Bangla"', 'বাংলা'))));
+  assert.ok(refused > 0);
+  assert.deepEqual(problems, []);
+});
+
+test('a page whose scripts or styles do not come is opened from the stored copy as a whole, instead of waiting', { skip }, async t => {
+  for (const when of ['on any visit', 'right after a release']) {
+    const site = await ownSite(t);
+    const { page, problems } = await visit(t, site);
+    if (when !== 'on any visit') publish(site);
+    for (const [file, what, atMost] of [['/core/text.js', 502, 3000], ['/core/text.js', 404, 3000], ['/app.js', 'half', 3000], ['/app.css', 'held', 7000], ['/core/live.js', 'stall', 7000]]) {
+      const release = what === 'held' && site.hold(file);
+      site.fail(pathname => pathname === file && !release ? what : 0);
+      const began = Date.now();
+      await page.goto(site.url, { timeout: 10000 });
+      await becomes(status(page), 'Ready');
+      assert.ok(Date.now() - began < atMost, `${when}, ${file} ${what}: after ${Date.now() - began} ms`);
+      assert.equal(await running(page), 'page A, script A', `${when}, ${file} ${what}`);
+      if (release) release();
+    }
+    site.fail();
+    await page.goto(site.url);
+    await becomes(status(page), 'Ready');
+    assert.equal(await running(page), when === 'on any visit' ? 'page A, script A' : 'page B, script B');
+    assert.deepEqual(problems, []);
+  }
+});
+
+test('the scripts are asked for together with the page, not after it', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page } = await visit(t, site);
+  const html = site.hold('/'), script = site.hold('/app.js');
+  const going = page.goto(site.url);
+  await holds(() => html.waiting() > 0 && script.waiting() > 0);
+  html();
+  script();
+  await going;
+  await becomes(status(page), 'Ready');
+  assert.equal(script.waiting(), 1, 'and only once');
 });
 
 test('a page that arrives only in part is opened from the stored copy', { skip }, async t => {
@@ -419,6 +475,10 @@ test('an address the server sends on to another one shows that one', { skip }, a
   await page.goto(site.url + 'privacy');
   assert.equal(page.url(), site.url + 'privacy.html');
   assert.match(await page.locator('h1').textContent(), /Privacy/);
+  // Also when it is the app itself that has moved, and its scripts are no longer where they were.
+  site.fail(pathname => ({ '/': 301, '/privacy.html': 0 })[pathname] ?? 404);
+  await page.goto(site.url);
+  assert.equal(page.url(), site.url + 'privacy.html');
   assert.deepEqual(problems, []);
 });
 
@@ -432,6 +492,17 @@ test('a page that is not part of the stored copy is waited for, however slow the
   release();
   await going;
   assert.equal(await page.locator('h1').textContent(), 'This page does not exist');
+  // It gets its styles from the server too, even if the page before it came from the copy.
+  site.fail(() => 503);
+  await page.goto(site.url);
+  await becomes(status(page), 'Ready');
+  site.fail();
+  let there = false;
+  const styles = site.hold('/page.css'), again = page.goto(site.url + '404.html').then(() => { there = true; });
+  await holds(() => styles.waiting() > 0);
+  assert.equal(there, false, 'it waits for them');
+  styles();
+  await again;
 });
 
 test('downloads are never stored, and neither is anything else that is not part of the app', { skip }, async t => {

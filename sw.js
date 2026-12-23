@@ -2,8 +2,9 @@
    The server comes first: an online visit always gets the newest files, with no version to bump. A copy of the app
    is kept for when there is no connection, or when the connection is too slow to be worth waiting for.
 
-   A page must never run with scripts from another release. So the copy is only ever replaced as a whole, and a page
-   that was opened from the copy gets its scripts and styles from the copy as well.
+   A page must never run with scripts from another release, nor wait for ever for scripts that do not come. So the
+   server is asked for a page and all scripts and styles together, and either all of these are used or none: then the
+   page and what belongs to it come from the copy, which is only ever replaced as a whole.
    Every file the app needs to start is listed in SHELL; tests/unit/site.test.js fails if one is missing. */
 const CACHE = 'amirus-dictator-v2';
 const SHELL = [
@@ -13,8 +14,9 @@ const SHELL = [
   'manifest.webmanifest', 'icons/favicon.svg', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'icons/apple-touch-icon.png',
 ];
+const PARTS = SHELL.filter(name => /\.(?:js|css)$/.test(name));   // what has to be of the same release as the page
 const HOME = self.registration.scope;
-const WAIT = 4000;    // how long the server gets to answer with a page before the stored one is shown instead
+const WAIT = 4000;    // how long the server gets to deliver a page and its parts before the stored ones are used
 const QUIET = 2000;   // the copy is renewed once a page from the server has loaded and nothing was asked for this long
 
 /* A request that makes the browser ask the server, even about a file it still has. That costs little for a file that
@@ -63,16 +65,17 @@ async function whole(answer) {
   return new Response(await answer.arrayBuffer(), { headers });
 }
 
-/* Where each open page came from, the copy or the server, so that its scripts come from the same place. A browser
-   that does not say which page is asking for a file (Safari does not always) goes by the page opened last. */
-const pages = new Map();
-let latest = 'server';
-function opened(event, source) {
-  latest = source;
+/* Where the parts of each open page are: in the copy (COPY), or here, by their address, if they came from the server
+   with the page. A browser that does not say which page is asking for a file (Safari does not always) goes by the
+   page opened last. */
+const COPY = 'copy', pages = new Map();
+let latest = new Map();
+function opened(event, parts) {
+  latest = parts;
   const id = event.resultingClientId;
   if (!id) return;
-  pages.set(id, source);
-  if (pages.size > 50) pages.delete(pages.keys().next().value);
+  pages.set(id, parts);
+  if (pages.size > 10) pages.delete(pages.keys().next().value);   // it has long loaded
 }
 
 /* Renewing the copy waits until the page that reached the server has finished loading, and any other page that is on
@@ -98,44 +101,54 @@ function ask(request) {
   return answer;
 }
 
+/* The page the server sends, with its parts, once all of them are here. Fails if one of them cannot be had. */
+async function together(server) {
+  const parts = Promise.all(PARTS.map(async name => {
+    const part = await ask(anew(name));
+    if (!part.ok) throw new Error(`${name}: ${part.status}`);
+    return [new URL(name, HOME).pathname, part];
+  }));
+  parts.catch(() => {});   // (it may be the page that fails)
+  const answer = await server;
+  if (answer.status >= 500) throw new Error(`the page: ${answer.status}`);
+  // An address that leads to another one, or to nothing, needs no parts.
+  return { answer, parts: new Map(answer.ok ? await parts : []) };
+}
+
 async function page(event) {
   const request = event.request;
   const server = ask(anew(request.url, request.redirect));
   // Whenever the server delivers a page, even too late to be shown, the copy is renewed for the next visit.
   event.waitUntil(server.then(answer => answer.ok && renewSoon(), () => {}));
   const stored = await copy(request);
-  let answer;
   if (stored) {
-    let limit;
+    let limit, came;
     const tooSlow = new Promise(resolve => { limit = setTimeout(resolve, WAIT); });
-    try { answer = await Promise.race([server, tooSlow]); } catch (err) { /* no connection */ }
+    try { came = await Promise.race([together(server), tooSlow]); } catch (err) { /* no connection, or an error */ }
     clearTimeout(limit);
-    if (!answer || answer.status >= 500) {
-      opened(event, 'copy');
-      // Read again: the copy may have been renewed while the server was given its time, and so are the scripts in it.
-      return (await copy(request)) || stored;
-    }
-  } else {
-    // A page the copy does not hold is waited for, however long it takes.
-    try { answer = await server; } catch (err) {
-      // No connection, and not an address the copy knows: the app itself is the most useful answer.
-      if (await copy(HOME)) return Response.redirect(HOME);
-      throw err;
-    }
+    opened(event, came ? came.parts : COPY);
+    // Read again: the copy may have been renewed while the server was given its time, and so are the parts in it.
+    return came ? came.answer : (await copy(request)) || stored;
   }
-  opened(event, 'server');
+  // A page the copy does not hold is waited for, however long it takes.
+  let answer;
+  try { answer = await server; } catch (err) {
+    // No connection, and not an address the copy knows: the app itself is the most useful answer.
+    if (await copy(HOME)) return Response.redirect(HOME);
+    throw err;
+  }
+  opened(event, new Map());
   return answer;
 }
 
 async function file(event) {
-  const request = event.request;
+  const request = event.request, path = new URL(request.url).pathname;
   settle();   // a page is loading: not the moment to renew the copy
-  if (((event.clientId && pages.get(event.clientId)) || latest) === 'copy') {
-    const stored = await copy(request, whole);
-    if (stored) return stored;
-  }
+  const parts = pages.get(event.clientId) || latest;
+  const mine = parts === COPY ? await copy(request, whole) : parts.has(path) && parts.get(path).clone();
+  if (mine) return mine;
   // Fonts and pictures go with any release: there the browser may use what it has.
-  const server = ask(/\.(?:js|css)$/.test(new URL(request.url).pathname) ? anew(request.url, request.redirect) : request);
+  const server = ask(/\.(?:js|css)$/.test(path) ? anew(request.url, request.redirect) : request);
   let answer;
   try { answer = await server; } catch (err) { /* no connection, or it broke off in the middle of the file */ }
   if (answer && answer.status < 500) return answer;
