@@ -146,6 +146,14 @@ test('a pause in the middle of a decimal or a web address, and a quotation mark 
   await voice.say('.com');
   await becomes(() => text(page), 'It went up by .5 percent. Is it amirus.com.');
 
+  // In the middle of a text the full stop of the pause goes, and the blank before the number stays.
+  await page.locator('#text').fill('A good year. The next one is better.');
+  await page.locator('#text').evaluate(el => el.setSelectionRange(13, 13));
+  await voice.say('it went up by');
+  await becomes(() => text(page), 'A good year. It went up by. The next one is better.');
+  await voice.say('.5 percent');
+  await becomes(() => text(page), 'A good year. It went up by .5 percent. The next one is better.');
+
   await page.locator('#text').fill('');
   await voice.say('he said comma');
   await becomes(() => text(page), 'He said,');

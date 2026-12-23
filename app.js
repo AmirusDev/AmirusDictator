@@ -226,12 +226,16 @@
     const ta = els.text, sel = currentSelection(), note = {};
     let before = ta.value.slice(0, sel.a);
     const after = ta.value.slice(sel.b);
-    const chunk = AmirusText.processPhrase(raw, before, {settings: S, lang: lang, after: after, note: note});
+    const process = () => AmirusText.processPhrase(raw, before, {settings: S, lang: lang, after: after, note: note});
+    let chunk = process();
     if (!chunk) return;
     // "…যাব" (a pause, so the phrase is closed with ।) and then "কমা": the spoken mark takes the place of the
     // automatic one, as long as nothing else has happened to the text since.
     if (autoMark && autoMark.value === ta.value && sel.a === sel.b && note.mark &&
-        before.replace(/[ \t]+$/, '').length === autoMark.at + 1) before = before.slice(0, autoMark.at);
+        before.replace(/[ \t]+$/, '').length === autoMark.at + 1) {
+      before = before.slice(0, autoMark.at);
+      chunk = process();   // (again: how it is spaced depends on what is in front of it)
+    }
     pushUndo();
     setText(before + chunk + after, before.length + chunk.length);
     autoMark = note.auto ? {at: before.length + chunk.replace(/[ \t]+$/, '').length - 1, value: ta.value} : null;
