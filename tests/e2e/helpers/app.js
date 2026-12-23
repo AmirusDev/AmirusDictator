@@ -53,7 +53,7 @@ async function openApp(app, { query = '', speech = true, context: options = {}, 
   const page = await context.newPage();
   const problems = watch(page);
   await page.goto(app.url + page_ + query);
-  if (!page_) await page.waitForFunction(() => document.getElementById('status').textContent !== '');   // app.js has run
+  if (!page_) await page.waitForFunction(() => document.getElementById('version').textContent !== '');   // app.js has run
   return { context, page, problems };
 }
 

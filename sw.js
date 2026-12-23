@@ -17,11 +17,16 @@ const HOME = self.registration.scope;
 const WAIT = 4000;    // how long the server gets to answer with a page before the stored one is shown instead
 const QUIET = 2000;   // the copy is renewed once a page from the server has loaded and nothing was asked for this long
 
+/* A request that makes the browser ask the server, even about a file it still has. That costs little for a file that
+   has not changed. GitHub Pages lets browsers use a file for ten minutes without asking, and these count for each
+   file from the moment GitHub's own servers got it: right after a release the page could be the new one and a script
+   still the old one, or the other way round. */
+const anew = (url, redirect) => new Request(url, { cache: 'no-cache', redirect });
+
 /* Fetches every file again and puts them in place of the copy in one step. If a single file cannot be had, the copy
-   stays as it was. "no-cache" has the browser ask the server about each file, which costs little for one that has
-   not changed. */
+   stays as it was. */
 function renew() {
-  return caches.open(CACHE).then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'no-cache' }))));
+  return caches.open(CACHE).then(cache => cache.addAll(SHELL.map(url => anew(url))));
 }
 
 self.addEventListener('install', event => {
@@ -48,10 +53,9 @@ async function copy(request, use) {
   }
 }
 
-/* The complete file, marked so that the browser asks for it anew with every page. GitHub Pages lets a browser use a
-   file again for ten minutes. For a script that a tab still has in its memory the browser would then not even ask
-   here, and put the script of one release into the page of another. (To ask costs next to nothing: within those ten
-   minutes the browser answers this worker without going to the server.) */
+/* The complete file: half a page or half a script, from a connection that broke off, is worse than the stored one.
+   It is marked so that the browser asks for it anew with every page. A script that a tab still has in its memory
+   would otherwise go into the next page without this worker being asked. */
 async function whole(answer) {
   if (answer.status !== 200) return answer;
   const headers = { 'Cache-Control': 'no-cache' }, type = answer.headers.get('Content-Type');
@@ -84,11 +88,11 @@ function renewSoon() {
   settle();
   return due;
 }
-/* Asks the server. `use` works on the answer; until that is done, the file counts as still loading. */
-function ask(request, use) {
+/* Asks the server. Until the file is here as a whole, it counts as still loading. */
+function ask(request) {
   loading++;
   clearTimeout(timer);
-  const answer = fetch(request).then(use);
+  const answer = fetch(request).then(whole);
   const done = () => { loading--; settle(); };
   answer.then(done, done);
   return answer;
@@ -96,7 +100,7 @@ function ask(request, use) {
 
 async function page(event) {
   const request = event.request;
-  const server = ask(request);
+  const server = ask(anew(request.url, request.redirect));
   // Whenever the server delivers a page, even too late to be shown, the copy is renewed for the next visit.
   event.waitUntil(server.then(answer => answer.ok && renewSoon(), () => {}));
   const stored = await copy(request);
@@ -130,7 +134,8 @@ async function file(event) {
     const stored = await copy(request, whole);
     if (stored) return stored;
   }
-  const server = ask(request, whole);
+  // Fonts and pictures go with any release: there the browser may use what it has.
+  const server = ask(/\.(?:js|css)$/.test(new URL(request.url).pathname) ? anew(request.url, request.redirect) : request);
   let answer;
   try { answer = await server; } catch (err) { /* no connection, or it broke off in the middle of the file */ }
   if (answer && answer.status < 500) return answer;

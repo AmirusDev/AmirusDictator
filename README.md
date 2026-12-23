@@ -203,10 +203,9 @@ They cannot cover a real microphone, the real speech services, or a real iPhone.
 1. Set the version: `version` in `package.json` and `VERSION` in `app.js` for the web app (a test keeps them the
    same), `version` in `extension/manifest.json` for the extension.
 2. `npm run build:extension`, then `npm test`.
-3. Merge to `main`. GitHub Pages serves the repository as it is. People get the new version the next time they
-   open the app with a connection; browsers may keep GitHub Pages files for ten minutes, so allow that long.
-   The copy kept for offline use is then replaced as a whole (`sw.js`), so that a page never runs with
-   scripts from another release.
+3. Merge to `main`. GitHub Pages serves the repository as it is, and may need up to ten minutes until it does.
+   People get the new version the next time they open the app with a connection. The copy kept for offline use is
+   then replaced as a whole (`sw.js`), so that a page never runs with scripts from another release.
 4. For the extension, upload the new `AmirusDictatorExtension.zip` to the Chrome Web Store.
 
 The Windows helper and the Android app are built on a Windows machine with the scripts in their folders. The

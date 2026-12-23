@@ -19,7 +19,7 @@ const STORED = SHELL.map(name => '/AmirusDictator/' + (name === './' ? '' : name
    Every answer carries a serial number, which shows when a stored copy was fetched. */
 async function startSite({ root, caching } = {}) {
   const held = new Map(), releases = [];
-  let failing = () => 0, served = 0;
+  let failing = () => 0, age = null, served = 0;
   const site = await startApp({
     root,
     caching,
@@ -27,14 +27,17 @@ async function startSite({ root, caching } = {}) {
       res.setHeader('X-Served', String(++served));
       const hold = held.get(pathname + new URL(req.url, 'http://x').search);
       if (hold) { hold.waiting++; await hold.over; }
+      if (age) res.setHeader('Age', String(age(pathname)));
       const status = failing(pathname);
       if (!status) return false;
-      if (status === 'half') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': 100000 });
-        res.write('window.halfAScript = true;\n');
-        setTimeout(() => res.destroy(), 50);
+      if (status === 'half' || status === 'stall') {
+        const name = pathname === '/' ? 'index.html' : pathname, body = fs.readFileSync(path.join(root || ROOT, name));
+        res.writeHead(200, { 'Content-Type': (name.endsWith('.js') ? 'text/javascript' : 'text/html') + '; charset=utf-8', 'Content-Length': body.length });
+        res.write(body.subarray(0, body.length / 2));
+        if (status === 'half') setTimeout(() => res.destroy(), 50);
         return true;
       }
+      if (status === 301) res.setHeader('Location', '/AmirusDictator/privacy.html');
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(`<!doctype html><title>${status}</title><h1>Server error ${status}</h1>`);
       return true;
@@ -52,9 +55,13 @@ async function startSite({ root, caching } = {}) {
       releases.push(release);
       return Object.assign(() => { held.delete(address); release(); }, { waiting: () => hold.waiting });
     },
-    /* answer(pathname) gives the error status to send, 'half' for a connection that breaks off in the middle of the
-       file, or 0 to serve the file. */
+    /* answer(pathname) gives 0 to serve the file, or the status to send in its place (301 leads to the privacy page),
+       'half' for a connection that breaks off in the middle of the file, or 'stall' for one over which nothing more
+       comes from there on. */
     fail(answer) { failing = answer || (() => 0); },
+    /* seconds(pathname) says how old the server's own copy of a file is. The browser counts that from the time it
+       may keep the file. */
+    age(seconds) { age = seconds; },
     async close() {
       for (const release of releases) release();   // nothing may be left waiting
       await close();
@@ -86,8 +93,8 @@ function publish(site) {
   site.edit('app.js', js => "window.release = 'B';\ndocument.getElementById('added').textContent = 'release B';\n" + js);
 }
 
-/* Which release the page on the screen is of, and which its script is of. */
-const running = page => page.evaluate(() => `page ${document.getElementById('added') ? 'B' : 'A'}, script ${window.release || 'A'}`);
+/* Which release the page on the screen is of, and which its script is of ("none" if app.js has not run to its end). */
+const running = page => page.evaluate(() => `page ${document.getElementById('added') ? 'B' : 'A'}, script ${document.getElementById('version').textContent ? window.release || 'A' : 'none'}`);
 
 let app;
 test.before(async () => { app = await startSite(); });
@@ -286,14 +293,13 @@ test('a tab does not mix a page with a script it still has in memory, right afte
   await renewed(page, mark);
 
   publish(site);
-  mark = site.served();
-  await page.goto(site.url);
-  await becomes(status(page), 'Ready');
-  assert.equal(await running(page), 'page A, script A', 'the browser has not asked the server yet');
-  await renewed(page, mark);   // the renewal of the copy does ask, for every file
-  await page.goto(site.url);
-  await becomes(status(page), 'Ready');
-  assert.equal(await running(page), 'page B, script B');
+  for (const when of ['at once', 'and once the copy has been renewed']) {
+    mark = site.served();
+    await page.goto(site.url);
+    await becomes(status(page), 'Ready');
+    assert.equal(await running(page), 'page B, script B', when);
+    await renewed(page, mark);
+  }
 
   // The other way round: the new release is on the screen, the copy could not be renewed yet, and the connection drops.
   await (await context.newCDPSession(page)).send('Network.clearBrowserCache');   // the last visit was long ago
@@ -315,6 +321,38 @@ test('a tab does not mix a page with a script it still has in memory, right afte
   assert.deepEqual([...problems, ...complaints], []);
 });
 
+test('right after a release a page and its scripts are of the same one, whatever the browser still holds', { skip }, async t => {
+  // On GitHub Pages the ten minutes count for each file from the moment GitHub's own servers got it.
+  const script = pathname => /\.(?:js|css)$/.test(pathname);
+  for (const [what, age] of [
+    ['its scripts may be kept longer than the page', pathname => script(pathname) ? 0 : 600],
+    ['the page may be kept longer than its scripts', pathname => script(pathname) ? 600 : 0],
+  ]) await t.test(what, async t => {
+    const site = await ownSite(t, { caching: 'max-age=600' });
+    site.age(age);
+    const { page, context, problems } = await visit(t, site);
+    // The Windows helper's mic window is the same page at another address.
+    const mic = await context.newPage(), complaints = watch(mic);
+    let mark = site.served();
+    await mic.goto(site.url + '?mini=1');
+    await page.goto(site.url);
+    await renewed(page, mark);
+
+    publish(site);
+    for (const when of ['at once', 'and once the copy has been renewed']) {
+      mark = site.served();
+      await mic.goto(site.url + '?mini=1');
+      await becomes(status(mic), 'Ready');
+      assert.equal(await running(mic), 'page B, script B', 'the mic window ' + when);
+      await page.goto(site.url);
+      await becomes(status(page), 'Ready');
+      assert.equal(await running(page), 'page B, script B', 'the app ' + when);
+      await renewed(page, mark);
+    }
+    assert.deepEqual([...problems, ...complaints], []);
+  });
+});
+
 test('when the server answers with an error, the stored copy is used', { skip }, async t => {
   const site = await ownSite(t);
   const { page, problems } = await visit(t, site);
@@ -334,7 +372,20 @@ test('when the server answers with an error, the stored copy is used', { skip },
   site.fail(pathname => pathname === '/app.js' ? 'half' : 0);
   await page.reload();
   await becomes(status(page), 'Ready');
-  assert.equal(await page.evaluate(() => window.halfAScript), undefined);
+  assert.deepEqual(problems, []);
+});
+
+test('a page that arrives only in part is opened from the stored copy', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, problems } = await visit(t, site);
+  for (const [status_, what, atMost] of [['half', 'the connection breaks off', 3000], ['stall', 'nothing more comes', 7000]]) {
+    site.fail(pathname => pathname === '/' ? status_ : 0);
+    const began = Date.now();
+    await page.goto(site.url, { timeout: 10000 });
+    assert.ok(Date.now() - began < atMost, `${what}: after ${Date.now() - began} ms`);
+    await becomes(status(page), 'Ready');
+    assert.equal(await running(page), 'page A, script A', what);
+  }
   assert.deepEqual(problems, []);
 });
 
@@ -359,6 +410,16 @@ test('an address that does not exist: the "not found" page online, the app itsel
   await page.goto(app.url + 'no/such/page');
   await becomes(() => page.url(), app.url);
   await becomes(status(page), 'Ready');
+});
+
+test('an address the server sends on to another one shows that one', { skip }, async t => {
+  const site = await ownSite(t);
+  const { page, problems } = await visit(t, site);
+  site.fail(pathname => pathname === '/privacy' ? 301 : 0);
+  await page.goto(site.url + 'privacy');
+  assert.equal(page.url(), site.url + 'privacy.html');
+  assert.match(await page.locator('h1').textContent(), /Privacy/);
+  assert.deepEqual(problems, []);
 });
 
 test('a page that is not part of the stored copy is waited for, however slow the server', { skip }, async t => {

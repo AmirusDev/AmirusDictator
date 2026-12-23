@@ -159,6 +159,19 @@ test('only the mark the pause itself added makes way, and only where the cursor 
   await becomes(() => text(page), 'প্রথম কথা। শেষ কথা, তাই না।');
 });
 
+test('the app does not say it is ready before it is', async t => {
+  let arrive;
+  const slow = new Promise(done => { arrive = done; });
+  const context = await app.browser.newContext();
+  t.after(() => context.close());
+  await context.route('**/app.js', async route => { await slow; await route.continue(); });
+  const page = await context.newPage();
+  await page.goto(app.url, { waitUntil: 'commit' });
+  await becomes(() => page.locator('#status').textContent(), 'Loading…');
+  arrive();
+  await becomes(() => page.locator('#status').textContent(), 'Ready');
+});
+
 test('stopping and starting again at once loses nothing', async t => {
   for (const [browser, cutsOff] of [['Chrome: the old session answers while the new one listens', false], ['Safari: the new session cuts the old one off', true]]) {
     const { page, problems } = await open(t);
