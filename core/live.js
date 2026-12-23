@@ -46,19 +46,19 @@
 
   /* Lines up two wordings of the same speech so that as many words as possible agree and as few as possible differ.
      Either may go on longer than the other. Returns the steps, {a, b} to {a2, b2}: these words of `a` are those of `b`.
-     same: they have the same letters. */
+     same: they have the same letters. odd: how many words differ up to there. */
   function lineUp(a, b) {
     var prepare = function (w) { return {text: norm(w), short: SHORT.test(w)}; };
     var x = a.map(prepare), y = b.map(prepare), table = [], best, i, j;
     // The best way to pair the first i words of a with the first j of b ends with m and n of them.
     var step = function (m, n, gain) {
-      var total = table[i - m][j - n].total + gain;
-      if (total > best.total) best = {total: total, a: i - m, b: j - n, a2: i, b2: j, same: gain > 0};
+      var from = table[i - m][j - n], total = from.total + gain, odd = gain > 0 ? from.odd : from.odd + m + n;
+      if (total > best.total) best = {total: total, odd: odd, a: i - m, b: j - n, a2: i, b2: j, same: gain > 0};
     };
     for (i = 0; i <= x.length; i++) {
       table.push([]);
       for (j = 0; j <= y.length; j++) {
-        best = {total: i || j ? -Infinity : 0};
+        best = {total: i || j ? -Infinity : 0, odd: 0};
         if (j) step(0, 1, -1);
         if (i) step(1, 0, -1);
         if (i && j) {
@@ -74,8 +74,9 @@
     for (j = y.length; j >= 0; j--) if (table[x.length][j].total > end.total) end = table[x.length][j];
     for (i = x.length - 1; i >= 0; i--) {
       best = table[i][y.length];
-      // (A number can stand for any number of words. If the word after it comes twice in them, it is the first one.)
-      if (best.total > end.total || (best.total === end.total && best.same)) end = best;
+      // (A number can stand for any number of words. If the word after it comes twice, the one that leaves fewer words
+      // to the number is the right one.)
+      if (best.total > end.total || (best.total === end.total && best.same && best.odd < end.odd)) end = best;
     }
     for (; end.a2 || end.b2; end = table[end.a][end.b]) steps.unshift(end);
     return steps;
@@ -98,12 +99,17 @@
       var word = s.same && norm(before[s.a]);
       if (word) {
         kept++;
-        if (word !== 'and' && --against < 0) number = null;   // ("and" can be the one in "two hundred and fifty")
+        // ("and" can be the one in "two hundred and fifty", and a digit can be in the number as well.)
+        if (word !== 'and' && !SHORT.test(word) && --against < 0) number = null;
       } else if (!s.same) {
         against++;
         if (last) { /* the typed words are all behind us */ }
-        else if (s.a2 === s.a) added = true;
-        else if (!SHORT.test(before.slice(s.a, s.a2).concat(now.slice(s.b, s.b2)).join(' '))) gone++;
+        else if (s.a2 === s.a) {
+          added = true;
+          // A new number in front of typed words. In "250 to two" it is what "two hundred" has become, and the typed
+          // "two" only looks like the one behind it. Nothing after it can rule that out.
+          if (!number && SHORT.test(now[s.b])) { number = s; against = Infinity; }
+        } else if (!SHORT.test(before.slice(s.a, s.a2).concat(now.slice(s.b, s.b2)).join(' '))) gone++;
         else if (!number) { number = s; against = 0; }
       }
       if (!last && s.a2 >= count) last = s;

@@ -224,6 +224,36 @@ test('several numbers in one phrase are not mixed up when they change form while
   ]) assert.equal(convert(...parts), want);
 });
 
+test('a word or a number that comes twice in one phrase is not taken for the other one', () => {
+  // [as reported: [words, from how many on], …], as it is finished, what has to be typed
+  for (const [reports, finished, want] of [
+    // "two" is typed. Then the number becomes 250, and another "two" follows.
+    [[['from two hundred and'], ['from 250 to two and then from ten', 2]], 'from 250 to two and then from 10 to 20', 'From two 250 to two and then from 10 to 20.'],
+    [[['বেতন দুই হাজার তিনশ'], ['বেতন দুই হাজার তিনশ', 4], ['বেতন ২৩০০ টাকা আর ভাড়া দুই হাজার তিনশ টাকা আর খরচ পাঁচ টাকা', 3]],
+      'বেতন ২৩০০ টাকা আর ভাড়া ২৩০০ টাকা আর খরচ ৫ টাকা', 'বেতন দুই ২৩০০ টাকা আর ভাড়া ২৩০০ টাকা আর খরচ ৫ টাকা।'],
+    // The first 4 is in the number, the second one is not.
+    [[['call 9 7 4'], ['call 9745', 2], ['call 97452 4', 2]], 'call 97452 4', 'Call 9 97452 4.'],
+    // All the words of the first number come again in the second one.
+    [[['চাল এক লাখ বিশ হাজার'], ['চাল এক লাখ বিশ হাজার', 5], ['চাল ১২০০০০ টাকা ডাল এক লাখ বিশ হাজার টাকা আর মাছ দুই টাকা', 2]],
+      'চাল ১২০০০০ টাকা ডাল ১২০০০০ টাকা আর মাছ ২ টাকা', 'চাল এক লাখ ১২০০০০ টাকা ডাল ১২০০০০ টাকা আর মাছ ২ টাকা।'],
+    // Digits first, words in the end, and the same word after both.
+    [[['it was 5 taka now 10']], 'it was five taka now ten taka', 'It was 5 taka now ten taka.'],
+    [[['আগে ছিল ৫ টাকা এখন ১০']], 'আগে ছিল পাঁচ টাকা এখন দশ টাকা', 'আগে ছিল ৫ টাকা এখন দশ টাকা।'],
+    // A number does not stand for words with another number among them: this is not "2" for "two for 25".
+    [[['2 for twenty five'], ['2 for twenty five', 4], ['two for 25 for', 4]], 'two for 25 for you', '2 for 25 for you.'],
+    // Numbers in a row. The first one that is in doubt is typed again, with everything behind it.
+    [[['two hundred five'], ['two hundred five', 3], ['200 5 200 more', 2]], '200 5 two hundred more', 'Two 200 5 two hundred more.'],
+    [[['205 twenty five 5'], ['205 twenty five 5', 4]], 'two hundred and five 25 five', '205 twenty two hundred and five 25 five.'],
+    // Two words are dropped again. The last one is still the last one.
+    [[['send the report uh no today']], 'send the report today', 'Send the report uh today.'],
+  ]) {
+    const s = setup(), lang = /[a-z]/.test(finished) ? 'en' : 'bn';
+    for (const [words, from] of reports) speak(s.typer, words, lang, from);
+    s.typer.final(finished, lang);
+    assert.equal(s.typed(), want);
+  }
+});
+
 test('words the recognizer joins, splits or hyphenates later are typed once and whole, live and at the end', () => {
   // [as typed (the last two words are not), as it is worded afterwards, what comes out]
   for (const [first, later, want] of [
