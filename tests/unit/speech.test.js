@@ -2,33 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDictation, TIMING } = require('../../core/speech.js');
-
-/* ---------- a clock the test moves by hand ---------- */
-function fakeClock() {
-  let now = 1000, nextId = 1;
-  const timers = new Map();
-  const add = (fn, ms, every) => { const id = nextId++; timers.set(id, { fn, at: now + ms, every }); return id; };
-  return {
-    now: () => now,
-    setTimeout: (fn, ms) => add(fn, ms, 0),
-    clearTimeout: id => timers.delete(id),
-    setInterval: (fn, ms) => add(fn, ms, ms),
-    clearInterval: id => timers.delete(id),
-    pending: () => timers.size,
-    advance(ms) {
-      const end = now + ms;
-      for (;;) {
-        let due = null, dueId = 0;
-        for (const [id, t] of timers) if (t.at <= end && (!due || t.at < due.at)) { due = t; dueId = id; }
-        if (!due) break;
-        now = due.at;
-        if (due.every) due.at += due.every; else timers.delete(dueId);
-        due.fn();
-      }
-      now = end;
-    },
-  };
-}
+const { fakeClock } = require('./helpers/clock.js');
 
 /* ---------- a recognizer the test speaks through ---------- */
 function fakeRecognizer() {
@@ -187,7 +161,7 @@ test('when a stuck session is dropped, its words leave the preview and the heari
   s.clock.advance(TIMING.pending + TIMING.tick + TIMING.kickGrace + TIMING.tick);
   assert.deepEqual(s.finals(), ['stuck words']);
   const after = s.log.slice(s.log.findIndex(e => e[0] === 'final') + 1);
-  assert.deepEqual(after, [['reset', undefined], ['interim', ''], ['hearing', false]]);
+  assert.deepEqual(after, [['reset', 1], ['interim', ''], ['hearing', false]]);
   assert.equal(s.Rec.made.length, 2, 'and a fresh session listens');
   assert.equal(s.dictation.listening, true);
 });
@@ -205,6 +179,14 @@ test('speech that is heard but never recognized restarts the session', () => {
   s.clock.advance(TIMING.restart);
   assert.equal(s.Rec.made.length, 2);
   assert.deepEqual(s.only('hearing'), [[true], [false]]);
+
+  // What the last session heard says nothing about the next one.
+  s.Rec.last().onspeechstart();
+  s.clock.advance(TIMING.deaf - 1000);
+  s.Rec.last().end();
+  s.clock.advance(5000);
+  assert.equal(s.Rec.made.length, 3);
+  assert.equal(s.Rec.last().stopped, 0);
 });
 
 test('words still pending when a session ends are kept, once', () => {
@@ -242,6 +224,12 @@ test('the speech service is retried after a network drop, then given up on', () 
   s.Rec.last().end();
   s.clock.advance(5000);
   assert.equal(s.Rec.made.length, TIMING.networkRetries + 1);
+
+  s.dictation.start();   // a new start gets all its tries again
+  s.Rec.last().error('network');
+  s.Rec.last().end();
+  assert.deepEqual(s.errors(), ['network']);
+  assert.equal(s.dictation.listening, true);
 });
 
 test('with keep listening off, a speech service that cannot be reached is reported at once', () => {
@@ -316,6 +304,7 @@ test('a connection that drops after a session has run for a while is not counted
 test('a session that starts and then shows no sign of life is given up on, where the app asks for that', () => {
   const s = setup({ startTimeout: 8000 });
   s.Rec.mute = true;   // Apple's recognizer in a Home Screen web app: start() returns, then nothing ever happens
+  s.Rec.prototype.end = () => {};
   s.dictation.start();
   assert.deepEqual(s.only('state'), [[true]]);
   s.clock.advance(7400);
@@ -327,6 +316,7 @@ test('a session that starts and then shows no sign of life is given up on, where
   assert.equal(s.Rec.last().aborted, 1, 'the silent session is closed');
   assert.equal(s.Rec.made.length, 1, 'and not replaced');
   assert.equal(s.clock.pending(), 0);
+  assert.equal(s.dictation.busy, false, 'nothing is expected of it any more');
 });
 
 test('any sign of life keeps a session, however long the rest takes', () => {
@@ -414,6 +404,14 @@ test('sessions that keep ending at once stop dictation with an explanation', () 
     assert.deepEqual(s.errors(), [hidden ? 'hidden' : 'unstable']);
     assert.equal(s.Rec.made.length, TIMING.quickEndLimit + 1);
     assert.equal(s.clock.pending(), 0);
+
+    s.dictation.start();   // a new start gets all its tries again
+    for (let i = 0; i < TIMING.quickEndLimit; i++) {
+      s.Rec.last().end();
+      s.clock.advance(TIMING.restart);
+    }
+    assert.equal(s.errors().length, 1);
+    assert.equal(s.dictation.listening, true);
   }
 });
 
@@ -467,7 +465,7 @@ test('after stop, a recognizer that neither closes nor obeys abort() still hands
   assert.equal(s.dictation.busy, true);
   s.clock.advance(20);
   assert.deepEqual(s.finals(), ['half a phrase']);
-  assert.deepEqual(s.log.slice(-4), [['final', 'half a phrase', 'bn'], ['reset', undefined], ['interim', ''], ['hearing', false]]);
+  assert.deepEqual(s.log.slice(-4), [['final', 'half a phrase', 'bn'], ['reset', 1], ['interim', ''], ['hearing', false]]);
   assert.equal(s.dictation.busy, false, 'nothing more will come');
   rec.say('half a phrase, at last', true);   // the service answers after all
   rec.end();
@@ -489,20 +487,50 @@ test('after stop, a slow recognizer with nothing pending may still deliver late'
   assert.equal(s.dictation.busy, false);
 });
 
-test('the words of a stopped session that never closes are not mixed into a new run', () => {
+test('the words of a stopped session that never closes are kept, and not mixed into a new run', () => {
   const s = setup();
   s.Rec.likeChrome = true;
   s.dictation.start();
   const first = s.Rec.last();
   first.say('before the stop');
   s.dictation.stop();
+  s.clock.advance(TIMING.stopGrace - 1000);
   s.dictation.start();
-  s.Rec.last().say('new run');
-  s.clock.advance(TIMING.stopGrace + 10);
-  assert.deepEqual(s.finals(), [], 'the new run keeps its own pending words');
-  assert.deepEqual(s.only('interim').pop(), ['new run', 'bn']);
+  const second = s.Rec.last();
+  second.say('new run');
+  s.log.length = 0;
+  s.clock.advance(1010);
+  assert.deepEqual(s.finals(), ['before the stop'], 'the time of the old session is up; the new run keeps its own pending words');
+  assert.deepEqual([s.only('interim'), s.only('hearing')], [[], []], 'and what is on the screen for it');
   first.finishWith();
-  assert.deepEqual(s.finals(), ['before the stop']);
+  assert.deepEqual(s.finals(), ['before the stop'], 'once');
+  second.say('new run', true);
+  assert.deepEqual(s.finals(), ['before the stop', 'new run']);
+});
+
+test('a session that is cut off by the next one still hands over its words', () => {
+  // Safari ends a session that is still closing as soon as another one starts.
+  const s = setup({ singleShot: true });
+  s.dictation.start();
+  const first = s.Rec.last();
+  first.say('before');
+  first.onspeechstart();
+  s.dictation.stop();
+  s.config.lang = 'en';
+  s.dictation.start();
+  assert.deepEqual([s.only('interim').pop(), s.only('hearing').pop()], [[''], [false]], 'what is on the screen belongs to the new session');
+  first.say('before the stop');   // it was not cut off at once, and heard a little more
+  assert.deepEqual(s.only('interim').pop(), ['']);
+  first.error('aborted');
+  first.end();
+  assert.deepEqual(s.only('final'), [['before the stop', 'bn']]);
+  assert.equal(s.dictation.listening, true);
+  const second = s.Rec.last();
+  assert.notEqual(second, first);
+  second.say('after it', true);
+  second.end();
+  assert.deepEqual(s.only('final'), [['before the stop', 'bn'], ['after it', 'en']]);
+  assert.deepEqual(s.errors(), []);
 });
 
 test('busy says whether words can still arrive', () => {
@@ -533,6 +561,50 @@ test('busy says whether words can still arrive', () => {
   assert.equal(t.dictation.busy, false);
   t.clock.advance(5000);
   assert.equal(t.Rec.made.length, 1);
+
+  // Stopped, started and stopped again: the first session can be the last one to answer.
+  const u = setup();
+  u.dictation.start();
+  const slow = u.Rec.last();
+  slow.say('still on their way');
+  u.dictation.stop();
+  u.dictation.start();
+  u.dictation.stop();
+  u.Rec.last().end();
+  assert.equal(u.dictation.busy, true);
+  slow.finishWith();
+  assert.deepEqual(u.finals(), ['still on their way']);
+  assert.equal(u.dictation.busy, false);
+});
+
+test('each phrase says which session it comes from, and each new run whether an earlier one still has to answer', () => {
+  const heard = [];
+  const s = setup();
+  const hooks = {};
+  for (const name of ['begin', 'interim', 'final', 'reset']) hooks[name] = (...args) => heard.push([name, ...args.filter(arg => arg !== undefined)]);
+  const dictation = createDictation({ recognizer: () => s.Rec, config: () => s.config, clock: s.clock, hooks });
+  dictation.start();
+  const first = s.Rec.last();
+  first.say('one');
+  dictation.stop();
+  dictation.start();
+  const second = s.Rec.last();
+  second.say('two');
+  first.finishWith();
+  second.say('two', true);
+  dictation.stop();
+  second.end();
+  dictation.start();
+  const ids = [...new Set(heard.filter(h => h[0] === 'final').map(h => h[3]))];
+  assert.equal(ids.length, 2);
+  assert.deepEqual(heard, [
+    ['begin', false], ['interim', 'one', 'bn', ids[0]],
+    ['begin', true], ['interim', ''], ['interim', 'two', 'bn', ids[1]],
+    ['final', 'one', 'bn', ids[0]], ['reset', ids[0]],
+    ['final', 'two', 'bn', ids[1]], ['interim', '', 'bn', ids[1]],
+    ['reset', ids[1]], ['interim', ''],
+    ['begin', false],
+  ]);
 });
 
 test('restarting quickly does not lose the words of the session that was just stopped', () => {

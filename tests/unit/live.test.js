@@ -149,8 +149,41 @@ test('begin() forgets the previous run, reset() only the phrase in progress', ()
   s.typer.final('next phrase', 'en');
   // What was typed of the dropped phrase stays; the next phrase simply continues after it.
   assert.equal(s.typed(), 'First run. Some words that next phrase.');
+  for (let i = 0; i < 3; i++) s.typer.interim('some words that are dropped', 'en');
   s.sent.length = 0;
   s.typer.begin();
   s.typer.final('new run', 'en');
   assert.deepEqual(s.sent, ['New run.'], 'no leading space: the context was cleared');
+});
+
+test('the rest of a phrase that arrives after dictation was stopped and started again', () => {
+  // Each session of the recognizer has its own phrase in progress. The old one answers while the new one listens.
+  const s = setup();
+  s.typer.begin();
+  s.typer.final('good morning', 'en', 1);
+  for (const words of ['we go', 'we go home', 'we go home now', 'we go home now with', 'we go home now with them']) s.typer.interim(words, 'en', 1);
+  assert.equal(s.typed(), 'Good morning. We go home now');
+  for (const words of ['see you', 'see you there', 'see you there']) s.typer.interim(words, 'en', 2);
+  s.typer.final('we go home now with them', 'en', 1);
+  s.typer.reset(1);
+  assert.equal(s.typed(), 'Good morning. We go home now with them.', 'what was typed live is not typed again');
+  for (const words of ['see you there at', 'see you there at noon', 'see you there at noon']) s.typer.interim(words, 'en', 2);
+  s.typer.final('see you there at noon', 'en', 2);
+  assert.equal(s.typed(), 'Good morning. We go home now with them. See you there at noon.');
+
+  // The same when the old session had not typed any of its phrase yet: its words were said first, so they come first.
+  s.sent.length = 0;
+  s.typer.interim('or later', 'en', 2);
+  for (let i = 0; i < 3; i++) s.typer.interim('who else is there', 'en', 3);
+  assert.deepEqual(s.sent, []);
+  s.typer.final('or later', 'en', 2);
+  s.typer.interim('who else is there', 'en', 3);
+  assert.equal(s.typed(), ' Or later. Who else');
+  // A session that closes without its last words is not waited for.
+  s.typer.interim('nobody', 'en', 3);
+  for (let i = 0; i < 3; i++) s.typer.interim('call me then please', 'en', 4);
+  assert.equal(s.typed(), ' Or later. Who else');
+  s.typer.reset(3);
+  s.typer.interim('call me then please', 'en', 4);
+  assert.equal(s.typed(), ' Or later. Who else call me');
 });

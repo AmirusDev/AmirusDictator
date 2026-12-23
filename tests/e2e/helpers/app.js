@@ -84,6 +84,7 @@ function speech(page) {
     async end() { await ready(); await page.evaluate(() => window.__speech.end()); },
     refuse(code) { return page.evaluate(c => { window.__speech.refuse = c; }, code); },
     mute(on) { return page.evaluate(m => { window.__speech.mute = m; }, on); },
+    set(options) { return page.evaluate(o => { Object.assign(window.__speech, o); }, options); },
     ready,
     log() { return page.evaluate(() => window.__speech.log); },
     lang() { return page.evaluate(() => window.__speech.lang); },

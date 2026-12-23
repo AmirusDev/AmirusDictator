@@ -159,6 +159,27 @@ test('only the mark the pause itself added makes way, and only where the cursor 
   await becomes(() => text(page), 'প্রথম কথা। শেষ কথা, তাই না।');
 });
 
+test('stopping and starting again at once loses nothing', async t => {
+  for (const [browser, cutsOff] of [['Chrome: the old session answers while the new one listens', false], ['Safari: the new session cuts the old one off', true]]) {
+    const { page, problems } = await open(t);
+    const voice = speech(page);
+    await voice.set({ slow: 400, cutsOff });
+    await page.click('#mic');
+    await voice.hear('আমি ভাত খাই');
+    await becomes(() => page.locator('#interim').textContent(), 'আমি ভাত খাই');
+    await page.click('#mic');
+    await page.click('#mic');
+    await becomes(() => status(page), 'Listening · বাংলা');
+    assert.equal(await page.locator('#interim').textContent(), '', 'the preview is ready for the next words');
+    await voice.hear('তারপর');
+    await becomes(() => text(page), 'আমি ভাত খাই।', browser);
+    assert.equal(await page.locator('#interim').textContent(), 'তারপর');
+    await voice.say('তারপর ঘুমাই');
+    await becomes(() => text(page), 'আমি ভাত খাই। তারপর ঘুমাই।', browser);
+    assert.deepEqual(problems, []);
+  }
+});
+
 test('keyboard: Ctrl+Space is the mic, Ctrl+Shift+L is the language', async t => {
   const { page } = await open(t);
   const voice = speech(page);

@@ -22,8 +22,7 @@
   /* o.settings()  returns the current settings (see AmirusText.DEFAULTS, plus liveType)
      o.send(text)  types the text into the other app */
   function createLiveTyper(o) {
-    var snaps = [];    // the last three interim word lists
-    var typed = [];    // words of the phrase in progress that were already typed
+    var phrases = {};  // the phrase in progress of each recognizer session, see phrase()
     var ctx = '';      // the tail of everything typed in this run
 
     function send(out) {
@@ -31,11 +30,25 @@
       ctx = (ctx + out).slice(-CONTEXT);
       o.send(out);
     }
-    function reset() { snaps = []; typed = []; }
+    /* id: the session that hears the phrase. Usually there is one, but when dictation is stopped and started again
+       at once, the old session still hands over its last words while the new one is listening. */
+    function phrase(id) {
+      return phrases[id] || (phrases[id] = {
+        snaps: [],     // the last three interim word lists
+        typed: []      // its words that were already typed
+      });
+    }
+
+    /* An older session has a phrase it has not finished. That was said first, so it is typed first. */
+    function owed(id) {
+      return Object.keys(phrases).some(function (other) {
+        return +other < id && (phrases[other].snaps.length > 0 || phrases[other].typed.length > 0);
+      });
+    }
 
     /* Where the not-yet-typed part of a finished phrase starts. The final wording can differ slightly from what
        was typed live, so look for the last typed word near its expected place before falling back to counting. */
-    function seam(fwords) {
+    function seam(typed, fwords) {
       var n = typed.length;
       if (!n) return 0;
       if (n >= fwords.length) return fwords.length;
@@ -49,14 +62,14 @@
 
     return {
       /* A new dictation run starts: forget what was typed before. */
-      begin: function () { ctx = ''; reset(); },
-      /* The session ended or typing is not possible right now: forget the phrase in progress. */
-      reset: reset,
+      begin: function () { ctx = ''; phrases = {}; },
+      /* The session ended or typing is not possible right now: forget its phrase in progress. */
+      reset: function (id) { delete phrases[id]; },
       /* The words heard so far in the phrase in progress. */
-      interim: function (live, lang) {
+      interim: function (live, lang, id) {
         var S = o.settings();
         if (!S.liveType) return;
-        var words = wordsOf(live);
+        var mine = phrase(id), snaps = mine.snaps, typed = mine.typed, words = wordsOf(live);
         snaps.push(words);
         if (snaps.length > 3) snaps.shift();
         if (snaps.length < 3) return;
@@ -64,20 +77,20 @@
         while (n < words.length - 2 && norm(snaps[0][n]) === norm(words[n]) && norm(snaps[1][n]) === norm(words[n])) n++;
         // Never stop right after the first word of a two-word command ("new" of "new line").
         while (n > typed.length && Text.CMD_FIRST.has(norm(words[n - 1]))) n--;
-        if (n <= typed.length) return;
+        if (n <= typed.length || owed(id)) return;
         var chunk = words.slice(typed.length, n), joined = typed.length > 0;
-        typed = typed.concat(chunk);
+        mine.typed = typed.concat(chunk);
         send(Text.processPhrase(chunk.join(' '), ctx, {settings: S, lang: lang, partial: true, joined: joined}));
       },
       /* A finished phrase: type what live typing has not typed yet. */
-      final: function (raw, lang) {
-        var S = o.settings();
-        var fwords = wordsOf(raw), from = seam(fwords), rest = fwords.slice(from).join(' ');
+      final: function (raw, lang, id) {
+        var S = o.settings(), mine = phrase(id), typed = mine.typed;
+        var fwords = wordsOf(raw), from = seam(typed, fwords), rest = fwords.slice(from).join(' ');
         if (rest) send(Text.processPhrase(rest, ctx, {settings: S, lang: lang, whole: raw, joined: from > 0}));
         else if (typed.length && S.autoPunct && !/[.?!।]\s*$/.test(ctx)) send(Text.endMark(raw, lang === 'bn', S));
         // Words typed past the end of this phrase already belong to the next one.
-        typed = typed.slice(fwords.length);
-        snaps = [];
+        mine.typed = typed.slice(fwords.length);
+        mine.snaps = [];
       }
     };
   }

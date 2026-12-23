@@ -10,6 +10,8 @@
                                      where it is not allowed to run)
      __speech.slow = 300             stop() takes that many milliseconds to hand over the last words and close,
                                      as the real one does while it waits for the speech service
+     __speech.cutsOff = true         a session that is still closing is ended by the next one that starts, without
+                                     its last words (Safari)
      __speech.active                 a session is open
      __speech.log                    every start, stop and abort the page asked for
 
@@ -18,7 +20,7 @@
 (function () {
   'use strict';
   var current = null;
-  var control = { refuse: '', mute: false, slow: 0, log: [], sessions: 0 };
+  var control = { refuse: '', mute: false, slow: 0, cutsOff: false, log: [], sessions: 0 };
 
   function result(text, isFinal) { return { 0: { transcript: text, confidence: 0.9 }, length: 1, isFinal: isFinal }; }
   function fire(rec, type, detail) {
@@ -55,6 +57,8 @@
       return;
     }
     control.sessions++;
+    var older = current;
+    if (older && control.cutsOff) setTimeout(function () { fire(older, 'error', { error: 'aborted' }); close(older); }, 0);
     current = rec;
     setTimeout(function () { if (rec._open) { fire(rec, 'start'); fire(rec, 'audiostart'); } }, 0);
   };

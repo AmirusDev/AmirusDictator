@@ -306,6 +306,23 @@ test('Windows helper', async t => {
     await becomes(() => helper.sent('/state?mini=1'), ['on', 'off']);
   });
 
+  await t.test('the hotkey pressed twice in the middle of a sentence types nothing twice', async t => {
+    helper.forget();
+    const { page } = await open(t, { query: '?mini=1', context: windows });
+    const voice = speech(page);
+    await holds(() => helper.listeners === 1);
+    helper.press('toggle');
+    await voice.set({ slow: 400 });
+    for (const heard of ['আমি', 'আমি ভাত', 'আমি ভাত খাই', 'আমি ভাত খাই রোজ', 'আমি ভাত খাই রোজ সকালে', 'আমি ভাত খাই রোজ সকালে']) await voice.hear(heard);
+    await holds(() => helper.sent('/type').length >= 1);
+    helper.press('toggle');
+    helper.press('toggle');
+    await becomes(() => helper.sent('/state?mini=1'), ['on', 'off', 'on']);
+    await becomes(() => helper.sent('/type').join(''), 'আমি ভাত খাই রোজ সকালে।');
+    await voice.say('তারপর ঘুমাই');
+    await becomes(() => helper.sent('/type').join(''), 'আমি ভাত খাই রোজ সকালে। তারপর ঘুমাই।');
+  });
+
   await t.test('with live typing off, each phrase is typed when it is finished', async t => {
     helper.forget();
     const { page } = await open(t, { query: '?mini=1', context: windows, storage: { 'ad.settings': { liveType: false } } });

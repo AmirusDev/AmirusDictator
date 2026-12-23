@@ -280,6 +280,23 @@ test('after the recognizer has started over in the middle of a run, stopping sti
   await becomes(() => listeningPages(ext), 0, 'the listening page is closed once the last words are in');
 });
 
+test('stopped, started and stopped again within a moment: the words being heard are still typed', { skip }, async t => {
+  const { ext, page } = await start(t);
+  await dictateInto(ext, page, '#area');
+  await ext.speechSet({ slow: 1500 });
+  await ext.speech('hear', 'প্রথম কথা');
+  await becomes(async () => (await ext.bar(page)).heard, 'প্রথম কথা');
+  await ext.pressButton(page);
+  await becomes(() => phase(ext), 'idle');
+  await ext.pressButton(page);
+  await becomes(() => phase(ext), 'live');
+  await ext.speechSet({ slow: 0 });   // the second session closes at once, while the first one still has to answer
+  await ext.pressButton(page);
+  await becomes(() => phase(ext), 'idle');
+  await becomes(() => value(page, '#area'), 'প্রথম কথা।');
+  await becomes(() => listeningPages(ext), 0, 'and only then is the listening page closed');
+});
+
 test('the bar stays out of the way of a text box at the bottom of the window', { skip }, async t => {
   const { ext, page } = await start(t, { page: 'chat.html' });
   await dictateInto(ext, page, '#message');

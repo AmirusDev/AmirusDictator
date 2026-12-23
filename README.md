@@ -180,8 +180,9 @@ Safari differ. They cover dictation, clean-up, settings, storage, offline start,
 server, installability, the Windows helper’s protocol, accessibility (axe, WCAG 2.2 AA, keyboard use) and
 layouts from a small phone to a desktop.
 One test runs Chrome’s own recognizer inside the extension, to see that Chrome allows it there. The unit tests
-also run the Android app’s copy of the text clean-up (`TextFix.java`) against the same phrases as the web one,
-when a JDK is installed.
+put the speech engine through 3,000 dictations with a recognizer that misbehaves at random, in the ways real ones
+do, and check that no word is lost or typed twice. They also run the Android app’s copy of the text clean-up
+(`TextFix.java`) against the same phrases as the web one, when a JDK is installed.
 
 `npm run test:editors` dictates through the extension into ten rich-text editors in nineteen set-ups: most of
 them once as a document and once as a chat box where Enter sends. It asks the editor itself what text it holds,

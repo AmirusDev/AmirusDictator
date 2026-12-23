@@ -220,8 +220,8 @@
     setText(value, value.length);
   }
 
-  function insertFinal(raw, lang) {
-    if (canTypeOut()) typer.final(raw, lang); else typer.reset();
+  function insertFinal(raw, lang, id) {
+    if (canTypeOut()) typer.final(raw, lang, id); else typer.reset(id);
     if (MINI) return;   // the mic window only types into other apps; it keeps no text of its own
     const ta = els.text, sel = currentSelection(), note = {};
     let before = ta.value.slice(0, sel.a);
@@ -432,7 +432,8 @@
     startTimeout: appleSpeech && (standalone || iosOtherBrowser) ? 8000 : 0,
     hidden: () => document.hidden && !pip,
     hooks: {
-      begin() { notice(''); typer.begin(); },
+      // unfinished: the rest of a phrase from before may still come, and goes on from what was typed of it.
+      begin(unfinished) { notice(''); if (!unfinished) typer.begin(); },
       state(on) {
         live = on;
         render();
@@ -440,13 +441,13 @@
         postState(on ? 'on' : 'off');
         holdScreen(on);
       },
-      interim(text, lang) {
-        if (text && canTypeOut()) typer.interim(text, lang);
+      interim(text, lang, id) {
+        if (text && canTypeOut()) typer.interim(text, lang, id);
         showInterim(text);
       },
       final: insertFinal,
       hearing: setHearing,
-      reset() { typer.reset(); },
+      reset(id) { typer.reset(id); },
       error(code) {
         notice(explain(code));
         if (MINI) postState('error');   // keeps the mic window up long enough to read
@@ -528,9 +529,11 @@
       const d = win.document;
       d.documentElement.lang = 'en';
       d.documentElement.setAttribute('data-theme', root.getAttribute('data-theme'));
-      // The page's own style sheets, copied over: the service worker does not serve this window, so asking for them
-      // would show it bare for a moment, and for good when the connection is down.
-      d.adoptedStyleSheets = Array.from(document.styleSheets, sheet => {
+      // The app's own style sheets, copied over: the service worker does not serve this window, so asking for them
+      // would show it bare for a moment, and for good when the connection is down. (A browser extension can have
+      // put one of its own into the page, which cannot be read.)
+      const own = Array.from(document.styleSheets).filter(sheet => (sheet.href || '').indexOf(location.origin + '/') === 0);
+      d.adoptedStyleSheets = own.map(sheet => {
         const twin = new win.CSSStyleSheet({baseURL: sheet.href});
         twin.replaceSync(Array.from(sheet.cssRules, rule => rule.cssText).join('\n'));
         return twin;
