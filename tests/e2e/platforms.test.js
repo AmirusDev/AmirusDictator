@@ -52,6 +52,18 @@ async function fits(page, selectors) {
   }
 }
 const DOCK = ['#undo', '#clear', '#mic', '#copy', '#share', '#openSettings', '#lang'];
+/* The fonts the browser really draws the words of an element with: the app's own, or those of the system by their
+   names (Chromium only). */
+async function drawnWith(page, selector) {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('DOM.enable');
+  await devtools.send('CSS.enable');
+  const { root } = await devtools.send('DOM.getDocument');
+  const { nodeId } = await devtools.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  const { fonts } = await devtools.send('CSS.getPlatformFontsForNode', { nodeId });
+  await devtools.detach();
+  return [...new Set(fonts.map(font => (font.isCustomFont ? 'our own' : font.familyName)))];
+}
 /* Opens the settings and waits until the sheet has finished sliding in. */
 async function openSettings(page, tap) {
   await (tap ? page.locator('#openSettings').tap() : page.click('#openSettings'));
@@ -432,7 +444,7 @@ test('Windows helper', async t => {
     assert.equal((await look(floating, '#fm'))[0], '64px');
     assert.equal((await look(floating, 'body'))[2], (await look(page, 'body'))[2], 'the colors of the page');
     assert.equal((await look(floating, 'body'))[3], (await look(page, 'body'))[3], 'and its fonts');
-    await holds(() => floating.evaluate(() => [...document.fonts].some(font => font.status === 'loaded')), 'which are found where the page has them');
+    await becomes(() => drawnWith(floating, '#fs'), ['our own'], 'which its words are really drawn with');
     assert.deepEqual(await floating.evaluate(() => performance.getEntriesByType('resource').map(file => file.name).filter(name => name.endsWith('.css'))), [],
       'it has its looks from the page: the service worker does not serve this window, and the server may be slow');
     assert.equal(await floating.title(), 'Amirus Dictator');

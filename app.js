@@ -532,10 +532,11 @@
       // The app's own style sheets, copied over: the service worker does not serve this window, so asking for them
       // would show it bare for a moment, and for good when the connection is down. (A browser extension can have
       // put one of its own into the page, which cannot be read.)
+      // A window that has just opened never has its fonts at hand: "optional" would mean it goes without them.
       const own = Array.from(document.styleSheets).filter(sheet => (sheet.href || '').indexOf(location.origin + '/') === 0);
       d.adoptedStyleSheets = own.map(sheet => {
         const twin = new win.CSSStyleSheet({baseURL: sheet.href});
-        twin.replaceSync(Array.from(sheet.cssRules, rule => rule.cssText).join('\n'));
+        twin.replaceSync(Array.from(sheet.cssRules, rule => rule.cssText).join('\n').replace(/font-display: optional/g, 'font-display: swap'));
         return twin;
       });
       d.title = 'Amirus Dictator';
